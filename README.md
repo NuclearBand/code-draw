@@ -8,9 +8,13 @@ Circle a condition, point an arrow at a suspicious line, leave a note two lines 
 they scale with the editor font, move together with the code and are kept next to it, `Foo.cs` → `Foo.cs.draw`.
 Coding agents can draw too and see what you have drawn, see [For agents](#for-agents).
 
+![A diagram next to the algorithm](docs/screenshot-diagram.png)
+
+![Drawings scale with the editor font](docs/screenshot-zoom.png)
+
 ## Install
 
-Settings → Plugins → Marketplace → **Code Draw**, or download `code-draw-<version>.zip` from
+Settings → Plugins → Marketplace → [**Code Draw**](https://plugins.jetbrains.com/plugin/37620), or download `code-draw-<version>.zip` from
 [releases](https://github.com/NuclearBand/code-draw/releases) and choose ⚙ → Install Plugin from Disk.
 
 ## Drawing
