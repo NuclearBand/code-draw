@@ -1,0 +1,12 @@
+{
+  "name": "nuclearband",
+  "owner": { "name": "NuclearBand", "url": "https://nuclearband.rocks" },
+  "description": "Agent tools by NuclearBand",
+  "plugins": [
+    {
+      "name": "code-draw",
+      "source": "./agents/code-draw",
+      "description": "Draw over code in JetBrains IDEs: boxes, arrows and notes tied to code lines"
+    }
+  ]
+}

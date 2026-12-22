@@ -1,0 +1,42 @@
+<idea-plugin>
+  <id>io.github.tr0st.codedraw</id>
+  <name>Code Draw</name>
+  <vendor url="https://nuclearband.rocks" email="sergey@morozov2.ru">NuclearBand</vendor>
+  <description><![CDATA[
+    <p>Vector drawings right over your code: circle a condition, point an arrow at a suspicious line, leave a big note nearby.</p>
+    <ul>
+      <li>Rectangles, diamonds, ellipses, arrows, lines, freehand curves and texts</li>
+      <li>Drawings are tied to symbols: they scale with the editor font and move together with the code</li>
+      <li>Arrows stick to shapes and follow them</li>
+      <li>Dashed and hand-drawn strokes, hachure fills, opacity, any font and size</li>
+      <li>Drawings of <code>Foo.cs</code> are kept next to it in <code>Foo.cs.draw</code>, readable JSON that can be shared through Git</li>
+      <li>Coding agents can draw too, with an optional
+        <a href="https://github.com/NuclearBand/code-draw#for-agents">command line tool and skill</a></li>
+    </ul>
+    <p>Press <kbd>Alt+Shift+D</kbd> or choose <b>Tools | Draw over Code</b> to start drawing, <kbd>Esc</kbd> to finish.</p>
+  ]]></description>
+  <change-notes><![CDATA[
+    <ul>
+      <li>First public version: shapes, arrows, texts, freehand curves and an eraser</li>
+      <li>Selecting, moving, resizing, copying and reordering of drawings</li>
+      <li>Drawings made by the command line tool appear in the open editor</li>
+    </ul>
+  ]]></change-notes>
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <editorFactoryListener implementation="io.github.tr0st.codedraw.DrawEditorListener"/>
+    <postStartupActivity implementation="io.github.tr0st.codedraw.DrawStartupActivity"/>
+    <actionPromoter implementation="io.github.tr0st.codedraw.DrawActionPromoter"/>
+    <notificationGroup id="Code Draw" displayType="BALLOON"/>
+  </extensions>
+
+  <actions>
+    <action id="CodeDraw.Toggle" class="io.github.tr0st.codedraw.ToggleDrawModeAction" text="Draw over Code"
+            description="Draw boxes, arrows and texts over the code" icon="/icons/curve.svg">
+      <keyboard-shortcut keymap="$default" first-keystroke="alt shift D"/>
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>
