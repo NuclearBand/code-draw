@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Plugin repository for JetBrains IDEs, see Install in README.md.
+     Change the version and the url after the GitHub release is published. -->
+<plugins>
+  <plugin id="io.github.tr0st.codedraw" version="0.3.0"
+          url="https://github.com/NuclearBand/code-draw/releases/download/v0.3.0/code-draw-0.3.0.zip">
+    <idea-version since-build="262"/>
+    <name>Code Draw</name>
+    <vendor>NuclearBand</vendor>
+    <description><![CDATA[Vector drawings right over your code: circle a condition, put a brace next to a block, point an arrow at a suspicious line.]]></description>
+  </plugin>
+</plugins>

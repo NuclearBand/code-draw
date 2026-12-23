@@ -10,6 +10,26 @@
 
 ![Рисунки масштабируются вместе со шрифтом](docs/screenshot-zoom.png)
 
+## Установка
+
+Settings → Plugins → Marketplace → [**Code Draw**](https://plugins.jetbrains.com/plugin/37620).
+
+Или прямо с GitHub, тоже с обновлениями: Settings → Plugins → ⚙ → Manage Plugin Repositories, добавить адрес ниже и найти
+Code Draw на вкладке Marketplace.
+
+```
+https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
+```
+
+То же из командной строки, при закрытой IDE (`idea` для IntelliJ IDEA):
+
+```bash
+rider installPlugins io.github.tr0st.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
+```
+
+Или скачать `code-draw-<версия>.zip` из [релизов](https://github.com/NuclearBand/code-draw/releases) и выбрать
+⚙ → Install Plugin from Disk.
+
 ## Плагин
 
 `Alt+Shift+D` (или Tools → Draw over Code) включает режим рисования. Над кодом появляется панель:
@@ -94,8 +114,5 @@ codex plugin add code-draw@nuclearband
 - `cli` — команда;
 - `src` — плагин;
 - `agents` — скилл для агентов.
-
-Установка: Settings → Plugins → Marketplace → Code Draw, либо ⚙ → Install Plugin from Disk с файлом из
-[релизов](https://github.com/NuclearBand/code-draw/releases).
 
 Лицензия — [MIT](LICENSE).
