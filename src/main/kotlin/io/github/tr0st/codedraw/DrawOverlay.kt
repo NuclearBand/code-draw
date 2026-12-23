@@ -91,6 +91,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     private val ownColumns = editor.settings.additionalColumnsCount
     private var islands: DrawIslands? = null
     val hasPanels get() = islands != null
+    var switch: PanelSwitch? = null
+        private set
     private var typing: TextTyping? = null
     val isTyping get() = typing != null
 
@@ -215,16 +217,33 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         typing?.focus() ?: requestFocusInWindow()
     }
 
-    /** The panels are shown while drawing, and pinned tools are always shown. */
+    /** The panels are shown while drawing, and pinned tools are always shown unless they are collapsed. */
     fun updatePanels() {
+        val settings = DrawSettings.getInstance()
         val fileEditor = fileEditor()
-        val isNeeded = tool != null || DrawSettings.getInstance().isPinned && fileEditor != null && !isDisposed
+        val hasPlace = fileEditor != null && !isDisposed
+        val isNeeded = tool != null || settings.isPinned && !settings.isCollapsed && hasPlace
         if (isNeeded && islands == null) islands = DrawIslands(this).also { it.show(fileEditor) }
         if (!isNeeded) {
             islands?.dispose(fileEditor)
             islands = null
         }
+        if (hasPlace && settings.isSwitchShown) {
+            if (switch == null) switch = PanelSwitch(this).also { it.attach() }
+        } else {
+            switch?.detach()
+            switch = null
+        }
+        switch?.repaint()
         islands?.refresh()
+    }
+
+    /** Shows the tools or hides them. */
+    fun switchPanels() {
+        val settings = DrawSettings.getInstance()
+        settings.isCollapsed = hasPanels
+        if (hasPanels) setTool(null) else if (!settings.isPinned) draw(Tool.SELECT)
+        DrawingManager.updatePanels()
     }
 
     private fun fileEditor() = if (project.isDisposed) null else

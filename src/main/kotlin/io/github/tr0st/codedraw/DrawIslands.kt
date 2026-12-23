@@ -1,16 +1,21 @@
 package io.github.tr0st.codedraw
 
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import java.awt.AlphaComposite
+import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
+import java.awt.Graphics2D
 import java.awt.Point
 import javax.swing.JComponent
 import javax.swing.JLayeredPane
@@ -246,7 +251,9 @@ class DrawIslands(private val overlay: DrawOverlay) {
             val historySize = history.preferredSize
             history.setBounds(gap + zoomSize.width, bottom - historySize.height, historySize.width, historySize.height)
             val helpSize = help.preferredSize
-            help.setBounds(right - helpSize.width, bottom - helpSize.height, helpSize.width, helpSize.height)
+            // The switch is in the corner.
+            val helpRight = overlay.switch?.takeIf { it.width > 0 }?.x ?: right
+            help.setBounds(helpRight - helpSize.width, bottom - helpSize.height, helpSize.width, helpSize.height)
             val size = properties.sizeFor(maxOf(0, bottom - helpSize.height))
             properties.island.setBounds(right - size.width, 0, size.width, size.height)
         }
@@ -265,12 +272,59 @@ class DrawIslands(private val overlay: DrawOverlay) {
         popup.show(RelativePoint(owner, Point(owner.width - size.width, -size.height - JBUIScale.scale(40))))
     }
 
-    private companion object {
+    companion object {
         /** Above sticky lines and the scroll bar. */
         const val LAYER = 1000
-        val ICONS = mapOf(
+        private val ICONS = mapOf(
             Tool.HAND to "hand", Tool.SELECT to "select", Tool.RECT to "rect", Tool.DIAMOND to "diamond", Tool.ELLIPSE to "ellipse", Tool.ARROW to "arrow",
             Tool.LINE to "line", Tool.CURVE to "draw", Tool.TEXT to "text", Tool.ERASER to "eraser", Tool.BRACE to "brace", Tool.BUBBLE to "bubble",
         )
+    }
+}
+
+/** A small button in the corner of the editor, which shows and hides the tools. It is always there, so no shortcut has to be remembered. */
+class PanelSwitch(private val overlay: DrawOverlay) : JPanel(BorderLayout()) {
+    private val editor = overlay.editor
+    private val pane = editor.scrollPane.parent as? JLayeredPane
+    private val button = IslandButton(
+        "Draw over the code", icon = Look.icon("draw").let { { it } },
+        shortcut = KeymapUtil.getFirstKeyboardShortcutText(ActionManager.getInstance().getAction("CodeDraw.Toggle")),
+        buttonSize = { Dimension(30, 30) }, base = null, isOn = { overlay.hasPanels },
+    ) { overlay.switchPanels() }
+    private val island = Island(button, 0, Look.FOOTER)
+
+    init {
+        isOpaque = false
+        add(island)
+    }
+
+    fun attach() {
+        // Above the other panels.
+        pane?.add(this, Integer.valueOf(DrawIslands.LAYER + 1) as Any)
+        pane?.revalidate()
+    }
+
+    fun detach() {
+        pane?.remove(this)
+        pane?.repaint()
+    }
+
+    /** See the layer of [DrawIslands]. */
+    override fun getPreferredSize() = Dimension(0, editor.scrollPane.verticalScrollBar.y)
+
+    override fun setBounds(x: Int, y: Int, width: Int, height: Int) {
+        val size = island.preferredSize
+        val gap = JBUIScale.scale(6)
+        val right = (parent?.width ?: 0) - editor.scrollPane.verticalScrollBar.width - gap
+        val bottom = (parent?.height ?: 0) - editor.scrollPane.horizontalScrollBar.let { if (it.isVisible) it.height else 0 } - gap - JBUIScale.scale(3)
+        super.setBounds(right - size.width, bottom - size.height, size.width, size.height)
+    }
+
+    /** It hardly distracts from the code. */
+    override fun paint(g: Graphics) {
+        val g2 = g.create() as Graphics2D
+        if (!overlay.hasPanels && !button.isHovered) g2.composite = AlphaComposite.SrcOver.derive(0.5f)
+        super.paint(g2)
+        g2.dispose()
     }
 }

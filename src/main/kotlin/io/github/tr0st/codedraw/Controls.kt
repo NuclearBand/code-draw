@@ -126,7 +126,8 @@ class IslandButton(
     private val isUsable: () -> Boolean = { true },
     private val action: (IslandButton) -> Unit,
 ) : JComponent() {
-    private var isHovered = false
+    var isHovered = false
+        private set
     private var isPressed = false
 
     init {

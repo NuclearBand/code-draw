@@ -41,6 +41,20 @@ class ToggleDrawModeAction : DumbAwareToggleAction() {
     }
 }
 
+/** Shows or hides [PanelSwitch] in all editors. */
+class ToggleSwitchAction : DumbAwareToggleAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun isSelected(e: AnActionEvent) = DrawSettings.getInstance().isSwitchShown
+
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        val settings = DrawSettings.getInstance()
+        settings.isSwitchShown = state
+        // Collapsed tools could not be brought back without the switch.
+        if (!state) settings.isCollapsed = false
+        DrawingManager.updatePanels()
+    }
+}
+
 /** Keys pressed while drawing must not change the code, even if an action finds the editor some other way. */
 class DrawActionPromoter : ActionPromoter {
     override fun suppress(actions: List<AnAction>, context: DataContext): List<AnAction>? {
@@ -135,6 +149,7 @@ class DrawCommands(private val overlay: DrawOverlay) {
     fun togglePin() {
         val settings = DrawSettings.getInstance()
         settings.isPinned = !settings.isPinned
+        settings.isCollapsed = false
         DrawingManager.updatePanels()
     }
 

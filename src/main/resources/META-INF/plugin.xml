@@ -28,6 +28,11 @@
       with one figure per line.</p>
   ]]></description>
   <change-notes><![CDATA[
+    <p>0.6.0</p>
+    <ul>
+      <li>A small pencil in the bottom right corner of editors shows and hides the drawing tools, so no shortcut has to be remembered.
+        Tools | Drawing Button in Editors removes it</li>
+    </ul>
     <p>0.5.0</p>
     <ul>
       <li>The pin beside the Done button keeps the tools above the code while it is edited. Pick a tool, draw,
@@ -69,6 +74,10 @@
             description="Draw boxes, arrows and texts over the code" icon="/icons/curve.svg">
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift D"/>
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="CodeDraw.Switch" class="io.github.tr0st.codedraw.ToggleSwitchAction" text="Drawing Button in Editors"
+            description="Show the button in the corner of editors, which opens the drawing tools">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="CodeDraw.CopyLink" class="io.github.tr0st.codedraw.CopyLinkAction" text="Copy Link for Drawing"

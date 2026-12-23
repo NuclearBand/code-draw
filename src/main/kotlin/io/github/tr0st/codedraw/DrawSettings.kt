@@ -28,6 +28,8 @@ class DrawSettings : PersistentStateComponent<DrawSettings.Values> {
         var template = ""
         var keepTool = false
         var isPinned = false
+        var isCollapsed = false
+        var isSwitchShown = true
     }
 
     private var values = Values()
@@ -50,6 +52,20 @@ class DrawSettings : PersistentStateComponent<DrawSettings.Values> {
         get() = values.isPinned
         set(value) {
             values.isPinned = value
+        }
+
+    /** Pinned tools are hidden until the switch in the corner is pressed again. */
+    var isCollapsed: Boolean
+        get() = values.isCollapsed
+        set(value) {
+            values.isCollapsed = value
+        }
+
+    /** The switch in the corner of editors. */
+    var isSwitchShown: Boolean
+        get() = values.isSwitchShown
+        set(value) {
+            values.isSwitchShown = value
         }
 
     var style: Style

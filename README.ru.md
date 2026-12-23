@@ -28,8 +28,9 @@ rider installPlugins nuclearband.rocks.codedraw https://raw.githubusercontent.co
 
 ## Плагин
 
-`Alt+Shift+D` (или Tools → Draw over Code) включает и выключает режим рисования, выключает его и кнопка Done.
+Карандаш в правом нижнем углу редактора показывает и прячет инструменты рисования, `Alt+Shift+D` делает то же самое.
 Булавка справа оставляет инструменты над кодом насовсем: выбрал, нарисовал, кликнул мимо фигур — и печатаешь дальше.
+Карандаш сворачивает и разворачивает и их. Сам карандаш убирается галочкой Tools → Drawing Button in Editors.
 Панели и клавиши — как в [Excalidraw](https://excalidraw.com).
 
 ![Режим рисования](docs/screenshot-diagram.png)

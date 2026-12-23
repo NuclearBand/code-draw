@@ -50,7 +50,11 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
 
     override fun tearDown() {
         try {
-            DrawSettings.getInstance().isPinned = false
+            DrawSettings.getInstance().run {
+                isPinned = false
+                isCollapsed = false
+                isSwitchShown = true
+            }
             close()
         } catch (e: Throwable) {
             addSuppressedException(e)
@@ -633,6 +637,40 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         open()
         assertTrue(overlay.hasPanels)
         assertNull(overlay.tool)
+    }
+
+    fun `test switch in the corner shows and hides the tools`() {
+        overlay.updatePanels()
+        assertNotNull(overlay.switch)
+        overlay.switchPanels()
+        assertEquals(Tool.SELECT, overlay.tool)
+        overlay.switchPanels()
+        assertNull(overlay.tool)
+        assertFalse(overlay.hasPanels)
+
+        // Pinned tools are only hidden for a while, and the code can be edited when they are back.
+        val settings = DrawSettings.getInstance()
+        settings.isPinned = true
+        overlay.updatePanels()
+        overlay.setTool(Tool.RECT)
+        overlay.switchPanels()
+        assertNull(overlay.tool)
+        assertFalse(overlay.hasPanels)
+        overlay.setTool(Tool.RECT)
+        assertTrue(overlay.hasPanels)
+        overlay.setTool(null)
+        assertFalse(overlay.hasPanels)
+        overlay.switchPanels()
+        assertTrue(overlay.hasPanels && settings.isPinned)
+        assertNull(overlay.tool)
+
+        // Without the switch collapsed tools could not be brought back.
+        overlay.switchPanels()
+        assertFalse(overlay.hasPanels)
+        ToggleSwitchAction().setSelected(TestActionEvent.createTestEvent(), false)
+        overlay.updatePanels()
+        assertNull(overlay.switch)
+        assertTrue(overlay.hasPanels)
     }
 
     private fun Component.isShown(): Boolean = isVisible && (parent?.isShown() ?: true)
