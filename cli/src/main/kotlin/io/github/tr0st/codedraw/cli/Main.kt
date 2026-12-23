@@ -25,7 +25,7 @@ private fun fail(message: String?): Nothing {
 fun run(args: List<String>, input: () -> String = { System.`in`.bufferedReader().readText() }): String {
     val command = args.firstOrNull() ?: "help"
     if (command in setOf("help", "--help", "-h")) return HELP
-    if (command !in setOf("show", "render", "batch", "add", "edit", "move", "delete")) throw UsageError("unknown command '$command', see code-draw help")
+    if (command !in setOf("show", "render", "batch", "add", "edit", "move", "rotate", "delete")) throw UsageError("unknown command '$command', see code-draw help")
     val file = args.getOrNull(1)?.takeIf { !it.startsWith("--") } ?: throw UsageError("$command needs a code file, see code-draw help")
     val drawing = Drawing(Path.of(file))
     val options = Options(args.drop(2))
@@ -36,7 +36,7 @@ fun run(args: List<String>, input: () -> String = { System.`in`.bufferedReader()
             when {
                 isJson -> io.github.tr0st.codedraw.core.DrawFormat.write(drawing.figures).trimEnd()
                 drawing.figures.isEmpty() -> "no drawings"
-                else -> drawing.figures.joinToString("\n", transform = Drawing::describe)
+                else -> drawing.figures.joinToString("\n", transform = drawing::describe)
             }
         }
         "render" -> {
@@ -73,21 +73,27 @@ code-draw: vector drawings over code. Drawings of Foo.cs are kept in Foo.cs.draw
   code-draw show FILE [--json]                 list figures with their ids
   code-draw render FILE --out P.png [--lines A-B] [--font-size N]
                                                picture of the code with the drawings, look at it to check the result
-  code-draw add FILE TYPE PLACE [STYLE]        TYPE: line arrow rect ellipse diamond text curve; prints the id
+  code-draw add FILE TYPE PLACE [STYLE]        TYPE: line arrow rect ellipse diamond text curve brace bubble;
+                                               prints the id
   code-draw edit FILE ID [PLACE] [STYLE]       change only what is given
   code-draw move FILE ID... [--lines N] [--cols N]
+  code-draw rotate FILE ID... --by DEGREES     clockwise around their common center
   code-draw delete FILE ID... | --all
-  code-draw batch FILE < COMMANDS              many add/edit/move/delete at once, a line each, without FILE;
+  code-draw batch FILE < COMMANDS              many add/edit/move/rotate/delete at once, a line each, without FILE;
                                                if any fails, nothing is saved
 
 PLACE
-  rect, ellipse, diamond:  --around 12-15         around the text of the lines
+  rect ellipse diamond bubble:
+                           --around 12-15         around the text of the lines
                            --around 12:/amount/   around a piece of a line
                            --at POINT [--size COLS,LINES]   without --size it fits --text
                            --from POINT --to POINT          opposite corners
   line, arrow:             --from POINT | --from-shape ID,  --to POINT | --to-shape ID
                            an attached end follows the figure; --unbind detaches both
                            --bend COLS,LINES      pull the middle aside, "none" straightens
+  bubble:                  --tail POINT           where its tail points to, "none" for the usual place
+  brace:                   --around 12-20 [--side right|left|top|bottom]   next to the lines or to a piece of a line
+                           --from POINT --to POINT   it points to the right if drawn downwards, --bend moves its tip
   text:                    --at POINT
   curve:                   --at POINT --points "0,0 3,-1 6,0"   offsets from POINT in columns and lines
 
@@ -103,8 +109,13 @@ STYLE
   --start-head, --end-head none|arrow|triangle|dot|bar
   --text "a\nb"  --font NAME  --font-size 2 (in code lines: 2 is two lines high)  --text-color C
   --align left|center|right  --valign top|middle|bottom
+  --angle DEGREES (clockwise; for lines, arrows and braces use rotate)
   --id NAME (for add)  --front|--back
   C is #rrggbb, #rrggbbaa or red orange yellow green blue purple gray white black
+
+LINKS open a line of a file by a click. Paths are relative to the folder of FILE. If the line moves later, it is found by its text.
+  --link ../Order.cs:42 | none      on the whole figure
+  --text "see [checks](../Order.cs:42)" or "see ../Order.cs:42"      inside of the text
 
 EXAMPLE
   code-draw batch Player.cs <<'END'

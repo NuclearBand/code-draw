@@ -13,11 +13,20 @@ data class CellPoint(val line: Int, val col: Int, val x: Double, val y: Double, 
 data class Offset(val dx: Double, val dy: Double)
 
 enum class FigureType {
-    LINE, ARROW, RECT, ELLIPSE, DIAMOND, TEXT, CURVE;
+    LINE, ARROW, RECT, ELLIPSE, DIAMOND, TEXT, CURVE, BRACE, BUBBLE;
 
-    val isLinear get() = this == LINE || this == ARROW
-    val isBox get() = this == RECT || this == ELLIPSE || this == DIAMOND
+    /** Its ends may be attached to other figures. */
+    val isConnector get() = this == LINE || this == ARROW
+
+    /** It is set by two ends and the middle, which may be pulled aside. */
+    val isLinear get() = isConnector || this == BRACE
+
+    /** It is set by the opposite corners. */
+    val isBox get() = this == RECT || this == ELLIPSE || this == DIAMOND || this == BUBBLE
     val hasEnd get() = isLinear || isBox
+
+    /** Connectors may be attached to it. */
+    val isTarget get() = isBox || this == TEXT || this == BRACE
 }
 
 enum class Dash { SOLID, DASHED, DOTTED }
@@ -63,15 +72,25 @@ data class Figure(
     val from: CellPoint,
     val to: CellPoint? = null,
     val points: List<Offset> = emptyList(),
-    /** How far the middle of a line or an arrow is pulled aside. */
+    /** How far the middle of a line or an arrow is pulled aside, or where the tip of a brace is from the middle of its ends. */
     val bend: Offset? = null,
+    /** Where the tail of a bubble points to, from the center of the bubble before it is turned. */
+    val tail: Offset? = null,
+    /** Clockwise around the center, in degrees. Linear figures have none, since their ends are turned themselves. */
+    val angle: Double = 0.0,
     /** Ids of the figures the ends are attached to. */
     val fromShape: String? = null,
     val toShape: String? = null,
     val style: Style,
     val label: Label? = null,
+    val link: Link? = null,
+    /** Trimmed text of the lines that [links] lead to. */
+    val linkCode: Map<Link, String> = emptyMap(),
     val raw: String? = null,
 ) {
+    /** Its own link and those in the text. */
+    val links: List<Link> by lazy { listOfNotNull(link) + label?.text?.lines().orEmpty().flatMap { line -> Link.read(line).links.map { it.second } } }
+
     companion object {
         private const val ID_SYMBOLS = "abcdefghijkmnpqrstuvwxyz23456789"
 

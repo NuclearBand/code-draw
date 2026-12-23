@@ -30,6 +30,8 @@ import kotlin.random.Random
 /** A figure with the ends in pixels. */
 data class Placed(val figure: Figure, val a: Point2D.Double, val b: Point2D.Double?) {
     val type: FigureType get() = requireNotNull(figure.type)
+
+    fun move(dx: Double, dy: Double) = copy(a = Point2D.Double(a.x + dx, a.y + dy), b = b?.let { Point2D.Double(it.x + dx, it.y + dy) })
 }
 
 /** Geometry and painting of figures over a text grid with the given cell size. */
@@ -38,27 +40,31 @@ class FigurePainter(
     val charWidth: Double,
     private val font: (String) -> Font = { Font(it, Font.PLAIN, 1) },
 ) {
-    private class Row(val text: String, val x: Double, val baseline: Double)
-    private class Text(val font: Font, val rows: List<Row>, val bounds: Rectangle2D.Double)
+    /** A part of a row, either the whole of a link in it or a text without links. */
+    private class Piece(val text: String, val area: Rectangle2D.Double, val baseline: Double, val link: Link?)
+    private class Text(val font: Font, val pieces: List<Piece>, val bounds: Rectangle2D.Double)
 
     /** Moves attached ends of arrows to the borders of their figures. */
     fun connect(all: List<Placed>): List<Placed> {
         val byId = all.associateBy { it.figure.id }
-        fun target(id: String?) = byId[id]?.takeIf { it.type.isBox || it.type == FigureType.TEXT }
+        fun target(id: String?) = byId[id]?.takeIf { it.type.isTarget }
         return all.map { p ->
             val b = p.b
-            if (!p.type.isLinear || b == null) return@map p
+            if (!p.type.isConnector || b == null) return@map p
             val start = target(p.figure.fromShape)
             val end = target(p.figure.toShape)
             if (start == null && end == null) return@map p
-            val from = start?.let(::center) ?: p.a
-            val to = end?.let(::center) ?: b
-            val aim = p.figure.bend?.let { control(from, to, it) }
-            p.copy(a = start?.let { border(it, aim ?: to) } ?: p.a, b = end?.let { border(it, aim ?: from) } ?: b)
+            val from = start?.let(::aim) ?: p.a
+            val to = end?.let(::aim) ?: b
+            val control = p.figure.bend?.let { control(from, to, it) }
+            p.copy(a = start?.let { border(it, control ?: to) } ?: p.a, b = end?.let { border(it, control ?: from) } ?: b)
         }
     }
 
-    fun outline(p: Placed): Shape {
+    fun outline(p: Placed): Shape = turned(p, shape(p))
+
+    /** The outline before the figure is turned. */
+    private fun shape(p: Placed): Shape {
         val b = p.b ?: p.a
         val box = rect(p.a, b)
         return when (p.type) {
@@ -78,6 +84,8 @@ class FigurePainter(
                 lineTo(box.x, box.centerY)
                 closePath()
             }
+            FigureType.BRACE -> Brace(p).shape()
+            FigureType.BUBBLE -> bubble(p, box)
             FigureType.TEXT -> layout(p)?.bounds ?: Rectangle2D.Double(p.a.x, p.a.y, charWidth, lineHeight)
             FigureType.CURVE -> smooth(p.figure.points.map { Point2D.Double(p.a.x + it.dx * charWidth, p.a.y + it.dy * lineHeight) })
         }
@@ -86,14 +94,19 @@ class FigurePainter(
     /** Bounds of the figure itself, without a label sticking out. */
     fun bounds(p: Placed): Rectangle2D = outline(p).bounds2D
 
+    /** The place of the figure before it is turned, without the tail of a bubble. */
+    fun box(p: Placed): Rectangle2D.Double =
+        if (p.type.isBox) rect(p.a, p.b ?: p.a) else shape(p).bounds2D.let { Rectangle2D.Double(it.x, it.y, it.width, it.height) }
+
     /** Everything that may be painted. */
     fun paintedBounds(p: Placed): Rectangle2D {
         val margin = strokeWidth(p.figure.style) + p.figure.style.rough * ROUGHNESS * lineHeight * 2 +
-            (if (p.type.isLinear) headSize(p.figure.style) else 0.0) + 2
-        val b = bounds(p)
-        val area = Rectangle2D.Double(b.x - margin, b.y - margin, b.width + 2 * margin, b.height + 2 * margin)
+            (if (p.type.isConnector) headSize(p.figure.style) else 0.0) + 2
+        val b = shape(p).bounds2D
+        val area = inset(b, -margin, -margin)
         layout(p)?.let { area.add(it.bounds) }
-        return area
+        linkIcon(p)?.let { area.add(inset(it, -margin, -margin)) }
+        return turned(p, area).bounds2D
     }
 
     fun paint(target: Graphics2D, p: Placed) {
@@ -102,30 +115,70 @@ class FigurePainter(
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g.transform(turn(p))
             val style = p.figure.style
             if (style.opacity < 100) g.composite = AlphaComposite.SrcOver.derive(style.opacity.coerceIn(0, 100) / 100f)
             val text = layout(p)
-            val outline = outline(p)
-            if (style.fill != null && (p.type.isBox || p.type == FigureType.CURVE || p.type == FigureType.TEXT)) paintFill(g, outline, style)
+            val shape = shape(p)
+            if (style.fill != null && !p.type.isLinear) paintFill(g, shape, style)
             if (p.type != FigureType.TEXT) {
                 val g2 = g.create() as Graphics2D
-                if (p.type.isLinear && text != null) {
+                if (p.type.isConnector && text != null) {
                     // The line does not cross its own label.
                     val visible = Area(paintedBounds(p)).apply { subtract(Area(text.bounds)) }
                     g2.clip(visible)
                 }
-                paintStroke(g2, outline, p.figure)
+                paintStroke(g2, shape, p.figure)
                 g2.dispose()
-                if (p.type.isLinear) paintHeads(g, p)
+                if (p.type.isConnector) paintHeads(g, p)
             }
-            if (text != null) {
-                g.font = text.font
-                g.color = p.figure.label!!.color
-                text.rows.forEach { g.drawString(it.text, it.x.toFloat(), it.baseline.toFloat()) }
-            }
+            if (text != null) paintText(g, text, p.figure.label!!)
+            linkIcon(p)?.let { paintLinkIcon(g, it, p.figure) }
         } finally {
             g.dispose()
         }
+    }
+
+    // Turning
+
+    private fun turn(p: Placed): AffineTransform {
+        if (p.type.isLinear || p.figure.angle == 0.0) return AffineTransform()
+        val box = box(p)
+        return AffineTransform.getRotateInstance(Math.toRadians(p.figure.angle), box.centerX, box.centerY)
+    }
+
+    private fun turned(p: Placed, shape: Shape): Shape = turn(p).let { if (it.isIdentity) shape else it.createTransformedShape(shape) }
+
+    /** Where a point of the figure gets when the figure is turned. */
+    fun turned(p: Placed, point: Point2D): Point2D.Double = Point2D.Double().also { turn(p).transform(point, it) }
+
+    /** The reverse of [turned]. */
+    fun unturned(p: Placed, point: Point2D): Point2D.Double = Point2D.Double().also { turn(p).inverseTransform(point, it) }
+
+    /** [box] with a margin, turned together with the figure. */
+    fun frame(p: Placed, margin: Double): Shape = turned(p, inset(box(p), -margin, -margin))
+
+    /** The point around which the figures are turned together. */
+    fun pivot(figures: List<Placed>): Point2D.Double {
+        val single = figures.singleOrNull()
+        if (single?.type?.isLinear == true) return Point2D.Double((single.a.x + single.b!!.x) / 2, (single.a.y + single.b.y) / 2)
+        val area = if (single != null) box(single) else figures.map(::bounds).reduce { a, b -> a.createUnion(b) }
+        return Point2D.Double(area.centerX, area.centerY)
+    }
+
+    fun rotate(p: Placed, pivot: Point2D, degrees: Double): Placed {
+        val turn = AffineTransform.getRotateInstance(Math.toRadians(degrees), pivot.x, pivot.y)
+        fun turned(point: Point2D) = Point2D.Double().also { turn.transform(point, it) }
+        if (p.type.isLinear) {
+            val bend = p.figure.bend?.let { bend ->
+                val pulled = turn.deltaTransform(Point2D.Double(bend.dx * charWidth, bend.dy * lineHeight), null)
+                Offset(pulled.x / charWidth, pulled.y / lineHeight)
+            }
+            return p.copy(figure = p.figure.copy(bend = bend), a = turned(p.a), b = p.b?.let(::turned))
+        }
+        val center = box(p).let { Point2D.Double(it.centerX, it.centerY) }
+        val angle = ((p.figure.angle + degrees) % 360 + 360) % 360
+        return turned(center).let { p.copy(figure = p.figure.copy(angle = angle)).move(it.x - center.x, it.y - center.y) }
     }
 
     /** The figure under the point: first the one whose line or fill is hit, then the smallest one around the point. */
@@ -133,15 +186,26 @@ class FigurePainter(
         all.lastOrNull { hits(it, point) }
             ?: all.filter { it.type.isBox && outline(it).contains(point) }.minByOrNull { p -> bounds(p).let { it.width * it.height } }
 
-    fun hits(p: Placed, point: Point2D): Boolean {
-        if (layout(p)?.bounds?.contains(point) == true) return true
-        val outline = outline(p)
-        if ((p.type == FigureType.TEXT || p.figure.style.fill != null && !p.type.isLinear) && outline.contains(point)) return true
-        return BasicStroke(maxOf(strokeWidth(p.figure.style).toFloat(), HIT_WIDTH)).createStrokedShape(outline).contains(point)
+    fun hits(p: Placed, at: Point2D): Boolean {
+        val point = unturned(p, at)
+        if (layout(p)?.bounds?.contains(point) == true || linkIcon(p)?.contains(point) == true) return true
+        val shape = shape(p)
+        if ((p.type == FigureType.TEXT || p.figure.style.fill != null && !p.type.isLinear) && shape.contains(point)) return true
+        return BasicStroke(maxOf(strokeWidth(p.figure.style).toFloat(), HIT_WIDTH)).createStrokedShape(shape).contains(point)
     }
 
-    /** The point a line passes in the middle. Pulling it changes [Figure.bend]. */
+    /** Places where the figure can be clicked to follow a link. The link of the figure itself is on its icon and its text. */
+    fun linkAreas(p: Placed): List<Pair<Shape, Link>> {
+        if (p.figure.links.isEmpty()) return emptyList()
+        val text = layout(p)
+        val inText = text?.pieces.orEmpty().mapNotNull { piece -> piece.link?.let { piece.area to it } }
+        val own = p.figure.link?.let { link -> listOfNotNull(linkIcon(p), text?.bounds).map { it to link } }.orEmpty()
+        return (inText + own).map { (area, link) -> turned(p, area) to link }
+    }
+
+    /** The point a line passes in the middle or the tip of a brace. Pulling it changes [Figure.bend]. */
     fun middle(p: Placed): Point2D.Double {
+        if (p.type == FigureType.BRACE) return Brace(p).tip
         val b = p.b ?: p.a
         val bend = p.figure.bend ?: Offset(0.0, 0.0)
         return Point2D.Double((p.a.x + b.x) / 2 + bend.dx * charWidth, (p.a.y + b.y) / 2 + bend.dy * lineHeight)
@@ -150,7 +214,7 @@ class FigurePainter(
     /** Size of the text in columns and lines. */
     fun measure(label: Label): Offset {
         val font = labelFont(label)
-        val rows = label.text.lines()
+        val rows = label.text.lines().map { Link.read(it).text }
         return Offset(rows.maxOf { font.getStringBounds(it, CONTEXT).width } / charWidth, rows.size * label.size)
     }
 
@@ -168,17 +232,21 @@ class FigurePainter(
         val rowHeight = label.size * lineHeight
         val box = rect(p.a, p.b ?: p.a)
         val inner = when (p.type) {
-            FigureType.RECT -> inset(box, charWidth / 2, 0.0)
+            FigureType.RECT, FigureType.BUBBLE -> inset(box, charWidth / 2, 0.0)
             FigureType.ELLIPSE -> inset(box, box.width * 0.146, box.height * 0.146)
             FigureType.DIAMOND -> inset(box, box.width / 4, box.height / 4)
             else -> null
         }
-        val rows = if (inner == null) label.text.lines() else wrap(label.text, inner.width, ::width)
-        val widths = rows.map(::width)
+        val rows = label.text.lines().map(Link::read).flatMap { line ->
+            val ranges = if (inner == null) listOf(line.text.indices) else wrap(line.text, inner.width, ::width)
+            ranges.map { line to it }
+        }
+        val widths = rows.map { (line, range) -> width(line.text.substring(range)) }
         val textWidth = widths.max()
         val textHeight = rows.size * rowHeight
         val area = when {
             inner != null -> inner
+            p.type == FigureType.BRACE -> Brace(p).labelArea(textWidth, textHeight)
             p.type.isLinear -> middle(p).let { Rectangle2D.Double(it.x - textWidth / 2, it.y - textHeight / 2, textWidth, textHeight) }
             else -> Rectangle2D.Double(p.a.x, p.a.y, textWidth, textHeight)
         }
@@ -188,30 +256,94 @@ class FigurePainter(
             VAlign.BOTTOM -> area.maxY - textHeight
         }
         val ascent = font.getLineMetrics("Ag", CONTEXT).ascent
-        val placed = rows.mapIndexed { i, row ->
+        var left = Double.MAX_VALUE
+        val pieces = rows.flatMapIndexed { i, (line, range) ->
             val x = when (label.align) {
                 Align.LEFT -> area.x
                 Align.CENTER -> area.centerX - widths[i] / 2
                 Align.RIGHT -> area.maxX - widths[i]
             }
-            Row(row, x, top + i * rowHeight + ascent)
-        }
-        return Text(font, placed, Rectangle2D.Double(placed.minOf { it.x }, top, textWidth, textHeight))
-    }
-
-    private fun wrap(text: String, width: Double, measure: (String) -> Double): List<String> = text.lines().flatMap { line ->
-        val rows = ArrayList<String>()
-        var row = ""
-        for (word in line.split(' ')) {
-            val longer = if (row.isEmpty()) word else "$row $word"
-            if (row.isNotEmpty() && measure(longer) > width) {
-                rows.add(row)
-                row = word
-            } else {
-                row = longer
+            left = minOf(left, x)
+            val y = top + i * rowHeight
+            split(line, range).map { (part, link) ->
+                val start = x + width(line.text.substring(range.first, part.first))
+                val text = line.text.substring(part)
+                Piece(text, Rectangle2D.Double(start, y, width(text), rowHeight), y + ascent, link)
             }
         }
-        rows + row
+        return Text(font, pieces, Rectangle2D.Double(left, top, textWidth, textHeight))
+    }
+
+    /** Parts of the range of the line, which are links and texts between them. */
+    private fun split(line: LinkedText, range: IntRange): List<Pair<IntRange, Link?>> {
+        val parts = ArrayList<Pair<IntRange, Link?>>()
+        var start = range.first
+        for ((place, link) in line.links) {
+            val part = maxOf(place.first, range.first)..minOf(place.last, range.last)
+            if (part.isEmpty()) continue
+            if (start < part.first) parts.add((start until part.first) to null)
+            parts.add(part to link)
+            start = part.last + 1
+        }
+        if (start <= range.last) parts.add((start..range.last) to null)
+        return parts
+    }
+
+    /** Ranges of the rows into which the line is broken at spaces. */
+    private fun wrap(line: String, width: Double, measure: (String) -> Double): List<IntRange> {
+        val rows = ArrayList<IntRange>()
+        var start = 0
+        var end = 0
+        var word = 0
+        while (word <= line.length) {
+            val wordEnd = line.indexOf(' ', word).let { if (it < 0) line.length else it }
+            if (start == end) {
+                start = word
+            } else if (measure(line.substring(start, wordEnd)) > width) {
+                rows.add(start until end)
+                start = word
+            }
+            end = wordEnd
+            word = wordEnd + 1
+        }
+        return rows + listOf(start until end)
+    }
+
+    private fun paintText(g: Graphics2D, text: Text, label: Label) {
+        g.font = text.font
+        g.color = label.color
+        g.stroke = BasicStroke(maxOf(1.0, label.size * lineHeight * 0.05).toFloat())
+        for (piece in text.pieces) {
+            g.drawString(piece.text, piece.area.x.toFloat(), piece.baseline.toFloat())
+            val y = piece.baseline + label.size * lineHeight * 0.1
+            if (piece.link != null) g.draw(Line2D.Double(piece.area.x, y, piece.area.maxX, y))
+        }
+    }
+
+    /** Place of the arrow that shows that the figure itself is a link. */
+    private fun linkIcon(p: Placed): Rectangle2D.Double? {
+        if (p.figure.link == null) return null
+        val size = lineHeight * 0.6
+        val gap = lineHeight * 0.25
+        val text = layout(p)?.bounds
+        return when {
+            text != null && !p.type.isBox -> {
+                val isLeft = p.type == FigureType.BRACE && Brace(p).out.dx < -0.5
+                Rectangle2D.Double(if (isLeft) text.x - gap - size else text.maxX + gap, text.y + gap, size, size)
+            }
+            p.type == FigureType.BRACE -> Brace(p).labelArea(size, size)
+            p.type.isLinear -> middle(p).let { Rectangle2D.Double(it.x + gap, it.y - gap - size, size, size) }
+            else -> box(p).let { Rectangle2D.Double(it.maxX + gap, it.y, size, size) }
+        }
+    }
+
+    private fun paintLinkIcon(g: Graphics2D, area: Rectangle2D.Double, figure: Figure) {
+        g.color = figure.label?.color ?: figure.style.color
+        g.stroke = BasicStroke(maxOf(1.0, lineHeight * 0.08).toFloat(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        fun x(part: Double) = area.x + area.width * part
+        fun y(part: Double) = area.y + area.height * part
+        g.draw(Line2D.Double(x(0.1), y(0.9), x(0.9), y(0.1)))
+        g.draw(Path2D.Double().apply { moveTo(x(0.3), y(0.1)); lineTo(x(0.9), y(0.1)); lineTo(x(0.9), y(0.7)) })
     }
 
     private fun paintFill(g: Graphics2D, outline: Shape, style: Style) {
@@ -319,15 +451,20 @@ class FigurePainter(
     private fun headSize(style: Style) = maxOf(lineHeight * 0.65, strokeWidth(style) * 3)
     private fun strokeWidth(style: Style) = maxOf(1.0, style.width * lineHeight)
 
-    private fun center(p: Placed) = bounds(p).let { Point2D.Double(it.centerX, it.centerY) }
+    /** The point a connector attached to the figure is directed to. */
+    private fun aim(p: Placed): Point2D.Double {
+        val label = if (p.type == FigureType.BRACE) layout(p)?.bounds ?: return Brace(p).tip else box(p)
+        return Point2D.Double(label.centerX, label.centerY)
+    }
 
     /** Where the way from the center of the figure to [outside] leaves the figure. */
     private fun border(p: Placed, outside: Point2D): Point2D.Double {
-        val center = center(p)
+        val label = if (p.type == FigureType.BRACE) layout(p)?.bounds ?: return Brace(p).outside(GAP * lineHeight) else null
+        val center = aim(p)
         val length = center.distance(outside)
         if (length < 1) return center
         var farthest = 0.0
-        segments(outline(p)) { a, b, _ ->
+        segments(label ?: outline(p)) { a, b, _ ->
             val dx = outside.x - center.x
             val dy = outside.y - center.y
             val ex = b.x - a.x
@@ -346,6 +483,87 @@ class FigurePainter(
     /** Control point of the quadratic curve that passes [bend] away from the middle of the line. */
     private fun control(a: Point2D, b: Point2D, bend: Offset) =
         Point2D.Double((a.x + b.x) / 2 + 2 * bend.dx * charWidth, (a.y + b.y) / 2 + 2 * bend.dy * lineHeight)
+
+    /** The tip of the tail before the bubble is turned. */
+    fun tail(p: Placed): Point2D.Double {
+        val box = box(p)
+        val tail = p.figure.tail ?: return Point2D.Double(box.x + box.width * 0.2, box.maxY + lineHeight * 0.9)
+        return Point2D.Double(box.centerX + tail.dx * charWidth, box.centerY + tail.dy * lineHeight)
+    }
+
+    private fun bubble(p: Placed, box: Rectangle2D.Double): Shape {
+        val round = minOf(lineHeight * 1.2, box.width, box.height)
+        val body = RoundRectangle2D.Double(box.x, box.y, box.width, box.height, round, round)
+        val tip = tail(p)
+        if (box.isEmpty || box.contains(tip)) return body
+        val dx = tip.x - box.centerX
+        val dy = tip.y - box.centerY
+
+        /** The place on a side of the box where the tail grows, by the place where the way to the tip crosses the side. */
+        fun base(crossing: Double, side: Double): Pair<Double, Double> {
+            val half = minOf(lineHeight * 0.45, side * 0.2)
+            val limit = maxOf(0.0, (side - round) / 2 - half)
+            return crossing.coerceIn(-limit, limit).let { it - half to it + half }
+        }
+
+        val tail = Path2D.Double()
+        if (abs(dy) * box.width >= abs(dx) * box.height) {
+            val (from, to) = base(dx * box.height / 2 / abs(dy), box.width)
+            val side = if (dy > 0) box.maxY - 1 else box.y + 1
+            tail.moveTo(box.centerX + from, side)
+            tail.lineTo(tip.x, tip.y)
+            tail.lineTo(box.centerX + to, side)
+        } else {
+            val (from, to) = base(dy * box.width / 2 / abs(dx), box.height)
+            val side = if (dx > 0) box.maxX - 1 else box.x + 1
+            tail.moveTo(side, box.centerY + from)
+            tail.lineTo(tip.x, tip.y)
+            tail.lineTo(side, box.centerY + to)
+        }
+        tail.closePath()
+        return Area(body).apply { add(Area(tail)) }
+    }
+
+    /** A curly brace between two ends. It points to the right if drawn downwards. */
+    private inner class Brace(p: Placed) {
+        private val a = p.a
+        private val b = p.b ?: p.a
+        private val length = a.distance(b)
+        private val along = if (length < 1e-6) Offset(0.0, 1.0) else Offset((b.x - a.x) / length, (b.y - a.y) / length)
+        private val side = Offset(along.dy, -along.dx)
+        private val pulled = p.figure.bend?.let { Offset(it.dx * charWidth, it.dy * lineHeight) }
+        private val depth = pulled?.let { it.dx * side.dx + it.dy * side.dy } ?: (lineHeight * 0.6)
+        private val place = (length / 2 + (pulled?.let { it.dx * along.dx + it.dy * along.dy } ?: 0.0)).coerceIn(length * 0.1, length * 0.9)
+
+        /** Where the brace points to. */
+        val out = if (depth < 0) Offset(-side.dx, -side.dy) else side
+        val tip = at(place, depth)
+
+        private fun at(distance: Double, aside: Double) =
+            Point2D.Double(a.x + along.dx * distance + side.dx * aside, a.y + along.dy * distance + side.dy * aside)
+
+        fun outside(gap: Double) = Point2D.Double(tip.x + out.dx * gap, tip.y + out.dy * gap)
+
+        /** Next to the tip. */
+        fun labelArea(width: Double, height: Double): Rectangle2D.Double {
+            val center = outside(lineHeight * 0.3 + abs(out.dx) * width / 2 + abs(out.dy) * height / 2)
+            return Rectangle2D.Double(center.x - width / 2, center.y - height / 2, width, height)
+        }
+
+        fun shape(): Shape = Path2D.Double().apply {
+            val spine = depth / 2
+            val round = minOf(abs(depth) * 0.6, place / 2, (length - place) / 2)
+            fun line(distance: Double) = at(distance, spine).let { lineTo(it.x, it.y) }
+            fun corner(distance: Double, end: Point2D.Double) = at(distance, spine).let { quadTo(it.x, it.y, end.x, end.y) }
+            moveTo(a.x, a.y)
+            corner(0.0, at(round, spine))
+            line(place - round)
+            corner(place, tip)
+            corner(place, at(place + round, spine))
+            line(length - round)
+            corner(length, b)
+        }
+    }
 
     companion object {
         private const val HIT_WIDTH = 8f

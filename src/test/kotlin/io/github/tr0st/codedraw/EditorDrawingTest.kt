@@ -13,6 +13,7 @@ import com.intellij.openapi.command.undo.UndoManager
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
+import java.awt.image.BufferedImage
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.ide.CopyPasteManager
@@ -303,6 +304,96 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         CopyPasteManager.getInstance().setContents(StringSelection("int x;"))
         overlay.paste()
         assertEquals(6, overlay.model.figures.size)
+    }
+
+    fun `test figure is turned by the handle and then resized`() {
+        drag(Tool.ELLIPSE, 100 to 40, 200 to 80)
+        drag(Tool.SELECT, 150 to 18, 180 to 30, 191 to 61)
+        assertEquals(91.0, overlay.selected.single().angle)
+        drag(Tool.SELECT, 191 to 61, 191 to 59, modifiers = InputEvent.SHIFT_DOWN_MASK)
+        assertEquals(90.0, overlay.selected.single().angle)
+        assertBounds(130, 10, 170, 110)
+        // The right side is at the bottom now, the left one stays at the top.
+        drag(Tool.SELECT, 150 to 110, 150 to 130)
+        assertBounds(130, 10, 170, 130)
+        assertTrue("\"angle\":90" in drawText())
+        repeat(3) { UndoManager.getInstance(project).undo(textEditor) }
+        assertBounds(100, 40, 200, 80)
+    }
+
+    fun `test selected figures are turned together`() {
+        drag(Tool.ELLIPSE, 100 to 140, 140 to 160)
+        drag(Tool.LINE, 200 to 150, 300 to 150)
+        overlay.selectAll()
+        overlay.rotateSelected(90.0)
+        assertBounds(190, 50, 210, 90)
+        assertBounds(200, 150, 200, 250, 1)
+        overlay.rotateSelected(-90.0)
+        assertBounds(100, 140, 140, 160)
+        assertBounds(200, 150, 300, 150, 1)
+    }
+
+    fun `test brace is straight and its tip can be pulled to the other side`() {
+        drag(Tool.BRACE, 300 to 20, 306 to 120)
+        val figure = overlay.model.figures.single()
+        assertEquals(FigureType.BRACE, figure.data.type)
+        assertEquals(300.0, placed().single().b!!.x, 0.01)
+        val tip = EditorGeometry(editor).painter.middle(placed().single())
+        assertTrue(tip.x > 305)
+        drag(Tool.SELECT, tip.x.toInt() to 70, 270 to 90)
+        assertEquals(0.0, EditorGeometry(editor).painter.middle(placed().single()).distance(270.0, 90.0), 0.01)
+    }
+
+    fun `test tail of a bubble stays when the bubble is resized`() {
+        write("A.cs.draw", """{"version":2,"shapes":[{"id":"b","type":"bubble","from":{"line":1,"col":30,"x":0,"y":0},"to":{"line":2,"col":50,"x":0,"y":1},"color":"#ff5555","width":0.1}]}""")
+        flush()
+        overlay.setTool(Tool.SELECT)
+        overlay.select(listOf("b"))
+        fun tail() = EditorGeometry(editor).painter.tail(placed().single())
+        val start = tail()
+        drag(Tool.SELECT, start.x.toInt() to start.y.toInt(), 60 to 100)
+        assertEquals(0.0, tail().distance(60.0, 100.0), 0.01)
+        val b = bounds()
+        drag(Tool.SELECT, b.maxX.toInt() to 0, b.maxX.toInt() + 50 to 0)
+        assertEquals(b.maxX + 50, bounds().maxX, 1.0)
+        assertEquals(0.0, tail().distance(60.0, 100.0), 0.01)
+    }
+
+    fun `test pasted link opens the line even if it has moved`() {
+        val other = write("Other.cs", "one();\ntwo();\nthree();\n")
+        mouse(MouseEvent.MOUSE_MOVED, 300, 40)
+        overlay.setTool(Tool.SELECT)
+        mouse(MouseEvent.MOUSE_MOVED, 300, 40)
+        CopyPasteManager.getInstance().setContents(StringSelection("${other.path}:3"))
+        overlay.paste()
+        flush()
+        val figure = overlay.selected.single()
+        assertEquals("[Other.cs](Other.cs:3)", figure.label!!.text)
+        assertEquals("three();", figure.linkCode.values.single())
+
+        overlay.paint(BufferedImage(2000, 1000, BufferedImage.TYPE_INT_RGB).createGraphics())
+        val inside = bounds().let { it.centerX.toInt() to it.centerY.toInt() }
+        fun click(modifiers: Int = 0) {
+            mouse(MouseEvent.MOUSE_PRESSED, inside.first, inside.second, modifiers)
+            mouse(MouseEvent.MOUSE_RELEASED, inside.first, inside.second, modifiers)
+            flush()
+        }
+        fun opened() = FileEditorManager.getInstance(project).selectedTextEditor!!.let {
+            FileDocumentManager.getInstance().getFile(it.document)!!.name to it.caretModel.logicalPosition.line
+        }
+        click()
+        assertEquals("A.cs", opened().first)
+        click(InputEvent.CTRL_DOWN_MASK)
+        assertEquals("Other.cs" to 2, opened())
+
+        WriteCommandAction.runWriteCommandAction(project) { FileDocumentManager.getInstance().getDocument(other)!!.insertString(0, "zero();\n") }
+        FileEditorManager.getInstance(project).openFile(file, true)
+        overlay.setTool(null)
+        assertTrue(overlay.contains(inside.first, inside.second))
+        assertFalse(overlay.contains(10, 10))
+        click()
+        assertEquals("Other.cs" to 3, opened())
+        FileEditorManager.getInstance(project).closeFile(other)
     }
 
     fun `test eraser removes what it touches in one step`() {

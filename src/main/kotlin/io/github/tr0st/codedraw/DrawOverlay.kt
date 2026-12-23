@@ -17,39 +17,47 @@ import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.JBColor
+import io.github.tr0st.codedraw.core.Align
 import io.github.tr0st.codedraw.core.CellPoint
 import io.github.tr0st.codedraw.core.DrawFormat
 import io.github.tr0st.codedraw.core.Figure
 import io.github.tr0st.codedraw.core.FigurePainter
 import io.github.tr0st.codedraw.core.FigureType
+import io.github.tr0st.codedraw.core.Link
 import io.github.tr0st.codedraw.core.Offset
 import io.github.tr0st.codedraw.core.Placed
 import io.github.tr0st.codedraw.core.Style
+import io.github.tr0st.codedraw.core.VAlign
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Rectangle
+import java.awt.RenderingHints
+import java.awt.Shape
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.geom.Ellipse2D
 import java.awt.geom.Point2D
 import java.awt.geom.Rectangle2D
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
+import javax.swing.ToolTipManager
 import kotlin.math.ceil
 
 enum class Tool(val figure: FigureType? = null) {
     SELECT, RECT(FigureType.RECT), DIAMOND(FigureType.DIAMOND), ELLIPSE(FigureType.ELLIPSE), ARROW(FigureType.ARROW),
-    LINE(FigureType.LINE), CURVE(FigureType.CURVE), TEXT(FigureType.TEXT), ERASER,
+    LINE(FigureType.LINE), CURVE(FigureType.CURVE), TEXT(FigureType.TEXT), BRACE(FigureType.BRACE), BUBBLE(FigureType.BUBBLE), ERASER,
 }
 
-/** Transparent layer over the code. It takes mouse and keys only in the drawing mode, i.e. when [tool] is set. */
+/** Transparent layer over the code. It takes mouse and keys only in the drawing mode, i.e. when [tool] is set. Links work without it. */
 class DrawOverlay(val project: Project, val editor: EditorEx, val model: DrawingModel) : JComponent(), UiDataProvider {
     var tool: Tool? = null
         private set
@@ -62,6 +70,11 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     private var marquee: Rectangle2D? = null
     private var bindingTarget: String? = null
     private var lastMouse = Point2D.Double()
+    private var pressedLink: LinkArea? = null
+
+    /** Links as they were painted last. The mouse is checked against them, since it is not always allowed to read the text at that time. */
+    private var linkAreas = emptyList<LinkArea>()
+    private val links = Links(project, model.file)
 
     /** The scroll margin the editor had by itself. */
     private val ownColumns = editor.settings.additionalColumnsCount
@@ -74,6 +87,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     init {
         isOpaque = false
         isFocusable = true
+        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        ToolTipManager.sharedInstance().registerComponent(this)
         focusTraversalKeysEnabled = false // Tab would return the focus to the code.
         editor.contentComponent.add(this)
         editor.contentComponent.addComponentListener(resizeListener)
@@ -96,6 +111,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
 
     fun dispose() {
         setTool(null)
+        ToolTipManager.sharedInstance().unregisterComponent(this)
         Disposer.dispose(lifetime)
         editor.contentComponent.removeComponentListener(resizeListener)
         editor.contentComponent.remove(this)
@@ -131,7 +147,13 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         tool = value
         cancelDrag()
         if (value != Tool.SELECT) selection.clear()
-        cursor = Cursor.getPredefinedCursor(if (value == Tool.SELECT) Cursor.DEFAULT_CURSOR else Cursor.CROSSHAIR_CURSOR)
+        cursor = Cursor.getPredefinedCursor(
+            when (value) {
+                null -> Cursor.HAND_CURSOR // Only links take the mouse.
+                Tool.SELECT -> Cursor.DEFAULT_CURSOR
+                else -> Cursor.CROSSHAIR_CURSOR
+            },
+        )
         if (value != null) {
             if (toolbar == null) {
                 toolbar = DrawToolbar(this)
@@ -223,7 +245,14 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
 
     fun moveSelected(cols: Int, lines: Int) {
         val geometry = geometry()
-        commit("Move Drawing", moved(geometry, cols * geometry.spaceWidth, lines * geometry.lineHeight))
+        commit("Move Drawing", chosen(geometry).map { it.move(cols * geometry.spaceWidth, lines * geometry.lineHeight) })
+    }
+
+    fun rotateSelected(degrees: Double) {
+        val geometry = geometry()
+        val figures = chosen(geometry).ifEmpty { return }
+        val pivot = geometry.painter.pivot(figures)
+        commit("Rotate Drawing", figures.map { geometry.painter.rotate(it, pivot, degrees) })
     }
 
     fun reorderSelected(toFront: Boolean) {
@@ -234,7 +263,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     fun duplicateSelected() {
         val geometry = geometry()
         val copies = copies(placed(geometry).filter { it.figure.id in selection })
-            .map { FigureEditor(geometry.painter).move(it, geometry.spaceWidth * 2, geometry.lineHeight) }
+            .map { it.move(geometry.spaceWidth * 2, geometry.lineHeight) }
         commit("Duplicate Drawing", copies)
         select(copies.map { it.figure.id })
     }
@@ -244,13 +273,14 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         if (figures.isNotEmpty()) CopyPasteManager.getInstance().setContents(StringSelection(DrawFormat.write(figures)))
     }
 
-    /** Puts figures copied here or in another file under the mouse. */
+    /** Puts figures copied here or in another file under the mouse. A copied place in a file becomes a text with a link. */
     fun paste() {
         val text = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor) ?: return
         val figures = try {
             DrawFormat.read(text).filter { it.type != null }
         } catch (_: RuntimeException) {
-            return // Something else is in the clipboard.
+            Link.parse(text)?.let(::pasteLink)
+            return
         }
         val geometry = geometry()
         val document = editor.document
@@ -259,11 +289,24 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
             .mapNotNull { geometry.place(LiveFigure.of(document, it)) }
         if (placed.isEmpty()) return
         val area = placed.map(geometry.painter::bounds).reduce { a, b -> a.createUnion(b) }
-        val pasted = copies(placed).map { FigureEditor(geometry.painter).move(it, lastMouse.x - area.centerX, lastMouse.y - area.centerY) }
+        val pasted = copies(placed).map { it.move(lastMouse.x - area.centerX, lastMouse.y - area.centerY) }
         setTool(Tool.SELECT)
         commit("Paste Drawing", pasted)
         select(pasted.map { it.figure.id })
     }
+
+    private fun pasteLink(link: Link) {
+        val target = links.find(link) ?: return
+        val label = DrawSettings.getInstance().label.copy(text = "[${target.name}](${links.linkTo(target, link.line)})", align = Align.LEFT, valign = VAlign.TOP)
+        val figure = links.prepare(newFigure(FigureType.TEXT).copy(label = label))
+        setTool(Tool.SELECT)
+        commit("Paste Link", listOf(Placed(figure, lastMouse, null)))
+        select(listOf(figure.id))
+    }
+
+    private fun newFigure(type: FigureType) = Figure(
+        Figure.newId(model.figures.map { it.id }.toSet()), type, NOWHERE, NOWHERE.takeIf { type.hasEnd }, style = DrawSettings.getInstance().styleFor(type),
+    )
 
     fun editSelectedLabel() {
         val id = selection.singleOrNull() ?: return
@@ -272,9 +315,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
 
     /** Asks for the text of the figure, which may be a new one. */
     fun editLabel(p: Placed) {
-        if (p.type == FigureType.CURVE) return
         val isNew = model.find(p.figure.id) == null
-        val dialog = LabelDialog(this, p) { figure ->
+        val dialog = LabelDialog(this, p, links) { figure ->
             preview[figure.id] = p.copy(figure = figure)
             repaint()
         }
@@ -282,7 +324,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         preview.clear()
         repaint()
         if (editor.isDisposed || !isOk) return
-        val figure = dialog.result()
+        val figure = links.prepare(dialog.result())
         if (p.type == FigureType.TEXT && figure.label == null) {
             if (!isNew) delete(setOf(figure.id))
             return
@@ -300,15 +342,13 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         return geometry.painter.connect(known + new)
     }
 
-    private fun moved(geometry: EditorGeometry, dx: Double, dy: Double): List<Placed> {
-        val figureEditor = FigureEditor(geometry.painter)
-        return placed(geometry).filter { it.figure.id in selection }.map { p ->
-            // An arrow moved without its figure comes off.
-            val figure = p.figure.copy(
+    /** Selected figures to be moved or turned. An arrow that goes without its figure comes off. */
+    private fun chosen(geometry: EditorGeometry): List<Placed> = placed(geometry).filter { it.figure.id in selection }.map { p ->
+        p.copy(
+            figure = p.figure.copy(
                 fromShape = p.figure.fromShape.takeIf { it in selection }, toShape = p.figure.toShape.takeIf { it in selection },
-            )
-            figureEditor.move(p.copy(figure = figure), dx, dy)
-        }
+            ),
+        )
     }
 
     private fun copies(figures: List<Placed>): List<Placed> {
@@ -338,6 +378,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
 
     // Mouse
 
+    private class LinkArea(val area: Shape, val figure: Figure, val link: Link)
+
     private sealed class Drag(val start: Point2D.Double) {
         class Create(start: Point2D.Double, val base: Placed) : Drag(start) {
             val path = arrayListOf(start)
@@ -347,6 +389,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
             var isMoved = false
         }
 
+        class Rotate(start: Point2D.Double, val base: List<Placed>, val pivot: Point2D.Double) : Drag(start)
         class Change(start: Point2D.Double, val base: Placed, val handle: Handle) : Drag(start)
         class Select(start: Point2D.Double, val before: Set<String>) : Drag(start)
         class Erase(start: Point2D.Double) : Drag(start)
@@ -371,20 +414,22 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
             }
             type == FigureType.TEXT -> createText(point)
             type != null -> {
-                val figure = Figure(
-                    Figure.newId(model.figures.map { it.id }.toSet()), type, NOWHERE, NOWHERE.takeIf { type.hasEnd },
-                    style = DrawSettings.getInstance().styleFor(type),
+                val figure = newFigure(type).copy(
                     fromShape = if (type == FigureType.ARROW && !e.isControlDown) target(geometry, placed, point, null) else null,
                 )
                 drag = Drag.Create(point, Placed(figure, point, point.takeIf { type.hasEnd }))
             }
             else -> {
+                val chosen = chosen(geometry)
+                val figureEditor = FigureEditor(geometry.painter)
+                val isRotation = chosen.isNotEmpty() && figureEditor.rotationHandle(chosen).distance(point) <= HANDLE_REACH
                 val single = selection.singleOrNull()?.let { id -> placed.firstOrNull { it.figure.id == id } }
-                val handle = single?.let { FigureEditor(geometry.painter).handles(it) }?.minByOrNull { it.point.distance(point) }
+                val handle = single?.let(figureEditor::handles)?.minByOrNull { it.point.distance(point) }
                     ?.takeIf { it.point.distance(point) <= HANDLE_REACH }
                 val figure = geometry.painter.find(placed, point)
                 when {
                     e.clickCount == 2 -> if (figure != null) editLabel(figure) else createText(point)
+                    isRotation -> drag = Drag.Rotate(point, chosen, geometry.painter.pivot(chosen))
                     handle != null -> drag = Drag.Change(point, single, handle)
                     figure == null -> {
                         drag = Drag.Select(point, if (e.isShiftDown) selection.toSet() else emptySet())
@@ -409,7 +454,11 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
             is Drag.Create -> {
                 current.path.add(point)
                 val type = current.base.type
-                val end = if (e.isShiftDown && type.hasEnd) figureEditor.even(type, current.start, point) else point
+                val end = when {
+                    e.isShiftDown && type.hasEnd -> figureEditor.even(type, current.start, point)
+                    type == FigureType.BRACE -> figureEditor.straighten(current.start, point)
+                    else -> point
+                }
                 val figure = if (type == FigureType.CURVE) current.base.figure.copy(points = offsets(geometry, current.path)) else current.base.figure
                 show(geometry, current.base.copy(figure = figure, b = end.takeIf { type.hasEnd }), Handle.End(end), e)
             }
@@ -418,8 +467,11 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
                 if (!current.isMoved && point.distance(current.start) < MIN_SIZE) return
                 current.isMoved = true
                 preview.clear()
-                val moved = moved(geometry, point.x - current.start.x, point.y - current.start.y)
-                moved.associateByTo(preview) { it.figure.id }
+                chosen(geometry).map { it.move(point.x - current.start.x, point.y - current.start.y) }.associateByTo(preview) { it.figure.id }
+            }
+            is Drag.Rotate -> {
+                val degrees = figureEditor.turn(current.base, current.pivot, current.start, point, if (e.isShiftDown) 15.0 else 1.0)
+                current.base.map { geometry.painter.rotate(it, current.pivot, degrees) }.associateByTo(preview) { it.figure.id }
             }
             is Drag.Select -> {
                 val area = FigurePainter.rect(current.start, point)
@@ -447,11 +499,12 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
                 val figure = changed.single()
                 commit("Draw Figure", listOf(normalized(figure)))
                 finishFigure(figure.figure.id)
-                if (figure.type == FigureType.RECT) ApplicationManager.getApplication().invokeLater {
+                if (figure.type == FigureType.RECT || figure.type == FigureType.BUBBLE) ApplicationManager.getApplication().invokeLater {
                     if (!editor.isDisposed) placed(geometry()).firstOrNull { it.figure.id == figure.figure.id }?.let(::editLabel)
                 }
             }
             is Drag.Change -> commit("Change Drawing", changed)
+            is Drag.Rotate -> commit("Rotate Drawing", changed)
             is Drag.Move -> if (current.isMoved) {
                 if (e.isAltDown) {
                     val copies = copies(changed)
@@ -488,7 +541,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
      * and an arrow inside of one points to the code, so they catch arrows only by the border.
      */
     private fun target(geometry: EditorGeometry, figures: List<Placed>, point: Point2D, except: String?): String? = figures
-        .filter { (it.type.isBox || it.type == FigureType.TEXT) && it.figure.id != except }
+        .filter { it.type.isTarget && it.figure.id != except }
         .filter { p ->
             val isSolid = p.figure.style.fill != null || p.figure.label != null
             geometry.painter.hits(p, point) || isSolid && geometry.painter.outline(p).contains(point)
@@ -503,10 +556,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     private fun createText(point: Point2D.Double) {
         val label = DrawSettings.getInstance().label
         val top = Point2D.Double(point.x, point.y - label.size * editor.lineHeight / 2)
-        val figure = Figure(
-            Figure.newId(model.figures.map { it.id }.toSet()), FigureType.TEXT, NOWHERE, style = DrawSettings.getInstance().styleFor(FigureType.TEXT),
-        )
-        ApplicationManager.getApplication().invokeLater { if (!editor.isDisposed) editLabel(Placed(figure, top, null)) }
+        ApplicationManager.getApplication().invokeLater { if (!editor.isDisposed) editLabel(Placed(newFigure(FigureType.TEXT), top, null)) }
     }
 
     private fun finishFigure(id: String) {
@@ -526,6 +576,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
 
     private inner class Mouse : MouseAdapter() {
         override fun mousePressed(e: MouseEvent) {
+            pressedLink = if (SwingUtilities.isLeftMouseButton(e) && followsLinks(e)) linkAt(point(e)) else null
+            if (tool == null || pressedLink != null) return
             requestFocusInWindow()
             if (SwingUtilities.isLeftMouseButton(e)) press(e, point(e))
         }
@@ -533,6 +585,11 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         override fun mouseDragged(e: MouseEvent) = drag(e, point(e))
 
         override fun mouseReleased(e: MouseEvent) {
+            pressedLink?.let { pressed ->
+                pressedLink = null
+                if (pressed.area.contains(point(e))) links.follow(pressed.figure, pressed.link)
+                return
+            }
             if (SwingUtilities.isLeftMouseButton(e)) release(e)
         }
 
@@ -541,13 +598,25 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
             if (tool != Tool.SELECT) return
             val geometry = geometry()
             val isOver = geometry.painter.find(placed(geometry), point) != null
-            cursor = Cursor.getPredefinedCursor(if (isOver) Cursor.MOVE_CURSOR else Cursor.DEFAULT_CURSOR)
+            val isLink = isOver && followsLinks(e) && linkAt(point) != null
+            cursor = Cursor.getPredefinedCursor(if (isLink) Cursor.HAND_CURSOR else if (isOver) Cursor.MOVE_CURSOR else Cursor.DEFAULT_CURSOR)
         }
+
+        /** While drawing, a plain click selects the figure. */
+        private fun followsLinks(e: MouseEvent) = tool == null || tool == Tool.SELECT && (e.isControlDown || e.isMetaDown)
 
         private fun point(e: MouseEvent) = Point2D.Double(e.x.toDouble(), e.y.toDouble()).also { lastMouse = it }
     }
 
-    override fun contains(x: Int, y: Int) = tool != null && super.contains(x, y)
+    override fun contains(x: Int, y: Int) = super.contains(x, y) && (tool != null || linkAt(Point2D.Double(x.toDouble(), y.toDouble())) != null)
+
+    override fun getToolTipText(e: MouseEvent): String? = linkAt(Point2D.Double(e.x.toDouble(), e.y.toDouble()))?.let {
+        val place = if (it.link.path.isEmpty()) "Line ${it.link.line}" else it.link.toString()
+        val hint = if (tool == null) null else "Ctrl+Click to open"
+        listOfNotNull(place, it.figure.linkCode[it.link], hint).joinToString("<br>", "<html>", "</html>", transform = StringUtil::escapeXmlEntities)
+    }
+
+    private fun linkAt(point: Point2D): LinkArea? = linkAreas.lastOrNull { it.area.contains(point) }
 
     private fun repaintIfNeeded() {
         if (model.figures.isNotEmpty()) repaint()
@@ -576,7 +645,10 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     // Painting
 
     override fun paintComponent(g: Graphics) {
-        if (model.figures.isEmpty() && preview.isEmpty() && marquee == null) return
+        if (model.figures.isEmpty() && preview.isEmpty() && marquee == null) {
+            linkAreas = emptyList()
+            return
+        }
         if (editor.isDisposed || editor.document.isInBulkUpdate) return
         val g2 = g.create() as Graphics2D
         try {
@@ -591,6 +663,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         val painter = geometry.painter
         val clip = g.clipBounds ?: bounds
         val placed = placed(geometry)
+        // In the reverse order, so that links in a text precede the link of the whole figure.
+        linkAreas = placed.flatMap { p -> painter.linkAreas(p).asReversed().map { (area, link) -> LinkArea(area, p.figure, link) } }
         placed.filter { painter.paintedBounds(it).intersects(clip) }.forEach { painter.paint(g, it) }
         if (tool == null) return
 
@@ -598,18 +672,25 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         g.stroke = BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, floatArrayOf(4f, 4f), 0f)
         for (p in placed) {
             if (p.figure.id != bindingTarget && (p.figure.id !in selection || p.type.isLinear && selection.size == 1)) continue
-            val b = painter.bounds(p).bounds
-            g.drawRect(b.x - 4, b.y - 4, b.width + 8, b.height + 8)
+            g.setRenderingHint(
+                RenderingHints.KEY_ANTIALIASING, if (p.figure.angle == 0.0) RenderingHints.VALUE_ANTIALIAS_OFF else RenderingHints.VALUE_ANTIALIAS_ON,
+            )
+            g.draw(painter.frame(p, 4.0))
         }
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         marquee?.let(g::draw)
         g.stroke = BasicStroke(1f)
-        val single = selection.singleOrNull()?.takeIf { drag !is Drag.Move }?.let { id -> placed.firstOrNull { it.figure.id == id } } ?: return
-        for (handle in FigureEditor(painter).handles(single)) {
-            val square = Rectangle2D.Double(handle.point.x - 3.5, handle.point.y - 3.5, 7.0, 7.0)
+        val chosen = placed.filter { it.figure.id in selection }
+        if (chosen.isEmpty() || drag is Drag.Move || drag is Drag.Rotate || drag is Drag.Select) return
+        val figureEditor = FigureEditor(painter)
+        val round = figureEditor.rotationHandle(chosen).let { Ellipse2D.Double(it.x - 4.5, it.y - 4.5, 9.0, 9.0) }
+        val squares = chosen.singleOrNull()?.let(figureEditor::handles).orEmpty()
+            .map { Rectangle2D.Double(it.point.x - 3.5, it.point.y - 3.5, 7.0, 7.0) }
+        for (handle in squares + round) {
             g.color = editor.backgroundColor
-            g.fill(square)
+            g.fill(handle)
             g.color = SELECTION
-            g.draw(square)
+            g.draw(handle)
         }
     }
 

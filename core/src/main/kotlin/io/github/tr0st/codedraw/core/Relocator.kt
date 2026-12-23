@@ -30,7 +30,7 @@ object Relocator {
     }
 
     /** Null for lines like a lone brace, which are the same all over the file. */
-    private fun codeOf(line: String?) = line?.trim()?.take(MAX_CODE)?.takeIf { text -> text.count { it.isLetterOrDigit() } >= 3 }
+    fun codeOf(line: String?) = line?.trim()?.take(MAX_CODE)?.takeIf { text -> text.count { it.isLetterOrDigit() } >= 3 }
 
     private fun Figure.points() = if (type == null) emptyList() else listOfNotNull(from, to)
     private fun Figure.mapPoints(change: (CellPoint) -> CellPoint) =

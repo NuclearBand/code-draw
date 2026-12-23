@@ -5,7 +5,8 @@
   <description><![CDATA[
     <p>Vector drawings right over your code: circle a condition, point an arrow at a suspicious line, leave a big note nearby.</p>
     <ul>
-      <li>Rectangles, diamonds, ellipses, arrows, lines, freehand curves and texts</li>
+      <li>Rectangles, diamonds, ellipses, arrows, lines, curly braces, speech bubbles, freehand curves and texts, all of which can be turned</li>
+      <li>Links to lines of other files, in texts and on any shape</li>
       <li>Drawings are tied to symbols: they scale with the editor font and move together with the code</li>
       <li>Arrows stick to shapes and follow them</li>
       <li>Dashed and hand-drawn strokes, hachure fills, opacity, any font and size</li>
@@ -17,9 +18,10 @@
   ]]></description>
   <change-notes><![CDATA[
     <ul>
-      <li>First public version: shapes, arrows, texts, freehand curves and an eraser</li>
-      <li>Selecting, moving, resizing, copying and reordering of drawings</li>
-      <li>Drawings made by the command line tool appear in the open editor</li>
+      <li>Drawings can be turned by the round handle or with Ctrl+Left and Ctrl+Right</li>
+      <li>New shapes: a curly brace with a caption and a speech bubble with a movable tail</li>
+      <li>Links to <code>path/File.cs:42</code> in texts and on any shape. A click opens the file, even if the line has moved since then.
+        Copy Link for Drawing in the editor menu copies a place to be pasted into a drawing</li>
     </ul>
   ]]></change-notes>
   <depends>com.intellij.modules.platform</depends>
@@ -37,6 +39,10 @@
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift D"/>
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="CodeDraw.CopyLink" class="io.github.tr0st.codedraw.CopyLinkAction" text="Copy Link for Drawing"
+            description="Copy the file and the line of the caret to paste them into a drawing over another file">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
     </action>
   </actions>
 </idea-plugin>

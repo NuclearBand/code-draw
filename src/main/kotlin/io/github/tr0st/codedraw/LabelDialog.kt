@@ -1,7 +1,11 @@
 package io.github.tr0st.codedraw
 
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.TextFieldWithBrowseButton
+import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.ui.ColorPanel
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.FontComboBox
@@ -14,6 +18,7 @@ import com.intellij.util.ui.JBUI
 import io.github.tr0st.codedraw.core.Align
 import io.github.tr0st.codedraw.core.Figure
 import io.github.tr0st.codedraw.core.FigureType
+import io.github.tr0st.codedraw.core.Link
 import io.github.tr0st.codedraw.core.Placed
 import io.github.tr0st.codedraw.core.VAlign
 import java.awt.Color
@@ -27,14 +32,18 @@ import javax.swing.SpinnerNumberModel
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 
-/** Text of a figure with its font and colors. Every change is passed to [preview]. */
-class LabelDialog(private val overlay: DrawOverlay, private val placed: Placed, private val preview: (Figure) -> Unit) :
-    DialogWrapper(overlay.project, false) {
+/** Text of a figure with its font and colors, and its link. Every change is passed to [preview]. */
+class LabelDialog(
+    private val overlay: DrawOverlay, private val placed: Placed, private val links: Links, private val preview: (Figure) -> Unit,
+) : DialogWrapper(overlay.project, false) {
 
     private val original = placed.figure
     private val isText = placed.type == FigureType.TEXT
+    private val hasText = placed.type != FigureType.CURVE
     private val label = original.label ?: DrawSettings.getInstance().label.let {
-        if (isText) it.copy(align = Align.LEFT, valign = VAlign.TOP) else if (placed.type.isLinear) it.copy(size = minOf(it.size, 1.0)) else it
+        if (isText) it.copy(align = Align.LEFT, valign = VAlign.TOP)
+        else if (placed.type == FigureType.BRACE) it.copy(size = minOf(it.size, 1.0), align = Align.LEFT)
+        else if (placed.type.isLinear) it.copy(size = minOf(it.size, 1.0)) else it
     }
 
     private val text = JBTextArea(label.text, 3, 40).apply { lineWrap = true; wrapStyleWord = true }
@@ -47,10 +56,15 @@ class LabelDialog(private val overlay: DrawOverlay, private val placed: Placed, 
     private val isFilled = JBCheckBox("Fill:", original.style.fill != null)
     private val fill = colorPanel(original.style.fill ?: Color(0x40, 0x40, 0x40, 0xC0))
 
+    private val link = TextFieldWithBrowseButton().apply {
+        text = original.link?.toString().orEmpty()
+        addActionListener { chooseLink() }
+    }
+
     init {
-        title = "Text and Colors"
+        title = if (hasText) "Text, Colors and Link" else "Link"
         init()
-        text.document.addDocumentListener(object : DocumentAdapter() {
+        for (document in listOf(text.document, link.textField.document)) document.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = update()
         })
         textSize.addChangeListener { update() }
@@ -58,27 +72,49 @@ class LabelDialog(private val overlay: DrawOverlay, private val placed: Placed, 
         listOf(textColor, borderColor, fill).forEach { it.addActionListener { update() } }
         isFilled.addActionListener { update() }
         rootPane.registerKeyboardAction(
-            { doOKAction() }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK), JComponent.WHEN_IN_FOCUSED_WINDOW,
+            { okAction.actionPerformed(it) }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK), JComponent.WHEN_IN_FOCUSED_WINDOW,
         )
         setInitialLocationCallback(::locationNearFigure)
     }
 
     override fun createCenterPanel(): JComponent = FormBuilder.createFormBuilder().apply {
-        addComponent(JBScrollPane(text))
-        addLabeledComponent("Font:", font)
-        addLabeledComponent("Text height, code lines:", textSize)
-        addLabeledComponent("Text color:", textColor)
+        if (hasText) {
+            addComponent(JBScrollPane(text))
+            addTooltip("A link in the text: path/File.cs:42 or [title](path/File.cs:42)")
+            addLabeledComponent("Font:", font)
+            addLabeledComponent("Text height, code lines:", textSize)
+            addLabeledComponent("Text color:", textColor)
+        }
         if (placed.type.isBox) {
             addLabeledComponent("Horizontal:", align)
             addLabeledComponent("Vertical:", valign)
             addLabeledComponent("Border color:", borderColor)
             addLabeledComponent(isFilled, fill)
-        } else if (isText) {
+        } else if (isText || placed.type == FigureType.BRACE) {
             addLabeledComponent("Align:", align)
         }
+        addLabeledComponent("Link of the figure, file:line:", link)
+        addTooltip("The path is relative to the folder of this file")
     }.panel
 
-    override fun getPreferredFocusedComponent() = text
+    override fun getPreferredFocusedComponent(): JComponent = if (hasText) text else link.textField
+
+    private fun chooseLink() {
+        val current = Link.parse(link.text)
+        val target = FileChooser.chooseFile(
+            FileChooserDescriptorFactory.singleFile(), overlay.project, current?.let(links::find) ?: overlay.model.file,
+        ) ?: return
+        link.text = links.linkTo(target, 1).toString()
+        link.textField.requestFocusInWindow()
+        // The number of the line is to be typed next.
+        link.textField.select(link.text.lastIndexOf(':') + 1, link.text.length)
+    }
+
+    override fun doValidate(): ValidationInfo? {
+        if (link.text.isBlank()) return null
+        val parsed = Link.parse(link.text) ?: return ValidationInfo("Expected file:line, for example ../Order.cs:42", link)
+        return if (links.find(parsed) == null) ValidationInfo("No such file: ${parsed.path}", link) else null
+    }
 
     private fun colorPanel(color: Color) = ColorPanel().apply {
         setSupportTransparency(true)
@@ -94,7 +130,7 @@ class LabelDialog(private val overlay: DrawOverlay, private val placed: Placed, 
         val style = if (!placed.type.isBox) original.style else original.style.copy(
             color = borderColor.selectedColor ?: original.style.color, fill = if (isFilled.isSelected) fill.selectedColor else null,
         )
-        return original.copy(style = style, label = currentLabel().takeIf { it.text.isNotEmpty() })
+        return original.copy(style = style, label = currentLabel().takeIf { it.text.isNotEmpty() }, link = Link.parse(link.text))
     }
 
     private fun update() = preview(result())
@@ -112,6 +148,7 @@ class LabelDialog(private val overlay: DrawOverlay, private val placed: Placed, 
 
     override fun doOKAction() {
         textSize.commitEdit()
+        if (!hasText) return super.doOKAction()
         val settings = DrawSettings.getInstance()
         val used = currentLabel()
         // Texts and arrows have their own alignment and size, which boxes should not inherit.

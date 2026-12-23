@@ -90,6 +90,62 @@ class CliTest {
         assertFalse(draw.exists())
     }
 
+    @Test fun `brace stands next to the lines`() {
+        fun ends(side: String, around: String): List<Double> {
+            cli("add", "brace", "--around", around, "--side", side)
+            val grid = TextGrid(code.readText().lines(), 1.0, 1.0)
+            return figures().last().let { f -> listOf(grid.toPixels(f.from), grid.toPixels(f.to!!)) }.flatMap { listOf(it.x, it.y) }
+        }
+        assertEquals(listOf(24.0, 2.0, 24.0, 4.0), ends("right", "3-4"))
+        assertEquals(listOf(3.0, 4.0, 3.0, 2.0), ends("left", "3-4"))
+        assertEquals(listOf(8.0, 3.0, 14.0, 3.0), ends("top", "4:/second/"))
+        assertEquals(listOf(14.0, 4.0, 8.0, 4.0), ends("bottom", "4:/second/"))
+        fails("--side is for") { cli("add", "rect", "--around", "3", "--side", "left") }
+    }
+
+    @Test fun `figures are turned`() {
+        cli("add", "rect", "--id", "r", "--at", "2:30", "--size", "10,2", "--angle", "-30")
+        val before = figures().single()
+        assertEquals(330.0, before.angle, 0.0)
+        cli("rotate", "r", "--by", "45")
+        assertEquals(before.copy(angle = 15.0), figures().single())
+        cli("add", "line", "--id", "l", "--from", "3:40", "--to", "3:62")
+        cli("rotate", "l", "--by", "90")
+        // 22 columns are 8 lines high.
+        val grid = TextGrid(code.readText().lines(), 1.0, 1.0)
+        val (from, to) = figures().last().let { grid.toPixels(it.from) to grid.toPixels(it.to!!) }
+        assertEquals(from.x, to.x, 0.01)
+        assertEquals(from.y + 8, to.y, 0.01)
+        fails("no --angle") { cli("edit", "l", "--angle", "5") }
+        fails("--by") { cli("rotate", "r") }
+    }
+
+    @Test fun `tail of a bubble points to the code`() {
+        cli("add", "bubble", "--id", "b", "--at", "2:40", "--size", "10,2", "--tail", "4:/second/")
+        // The center is at column 44 and line 2, the tail is in the middle of the first symbol.
+        assertEquals(-35.5 to 1.5, figures().single().tail!!.let { it.dx to it.dy })
+        cli("edit", "b", "--tail", "none")
+        assertEquals(null, figures().single().tail)
+        fails("--tail is for") { cli("add", "rect", "--around", "1", "--tail", "1:1") }
+    }
+
+    @Test fun `links are checked and found after edits`() {
+        val other = File(folder.newFolder("lib"), "B.cs").apply { writeText("one();\ntwo();\n") }
+        cli("add", "rect", "--id", "r", "--around", "1", "--link", "lib/B.cs:2", "--text", "[t](:4) log.txt:900")
+        assertEquals(mapOf("lib/B.cs:2" to "two();", ":4" to "int second = first;"), figures().single().linkCode.mapKeys { it.key.toString() })
+        assertFalse("now line" in cli("show"))
+        other.writeText("zero();\none();\ntwo();\n")
+        assertTrue(cli("show"), "lib/B.cs:2 is now line 3" in cli("show"))
+        fails("no such file: C.cs") { cli("edit", "r", "--link", "C.cs:1") }
+        fails("no such file: C.cs") { cli("edit", "r", "--text", "see [this](C.cs:1)") }
+        fails("only 4 lines") { cli("edit", "r", "--link", "lib/B.cs:9") }
+        fails("bad link") { cli("edit", "r", "--link", "lib/B.cs") }
+        other.delete()
+        cli("edit", "r", "--color", "red")
+        cli("edit", "r", "--link", "none", "--text", "x")
+        assertEquals(null to emptyMap<Any, Any>(), figures().single().let { it.link to it.linkCode })
+    }
+
     @Test fun `drawings follow the code edited later`() {
         cli("add", "rect", "--id", "r", "--around", "4:/second/")
         code.writeText("using X;\n\n" + code.readText())

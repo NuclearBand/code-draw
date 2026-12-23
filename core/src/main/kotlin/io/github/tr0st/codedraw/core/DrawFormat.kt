@@ -10,11 +10,14 @@ import java.math.RoundingMode
 /** Reads and writes `.draw` files: JSON with one figure per line, so that git diffs stay readable. */
 object DrawFormat {
     const val EXTENSION = "draw"
-    private const val VERSION = 2
+    private const val VERSION = 3
     private val NO_POINT = CellPoint(1, 1, 0.0, 0.0)
 
     fun write(figures: List<Figure>): String =
-        figures.joinToString(",\n", "{\n\"version\": $VERSION,\n\"shapes\": [\n", "\n]\n}\n") { "  " + writeFigure(it) }
+        figures.joinToString(",\n", "{\n\"version\": ${versionOf(figures)},\n\"shapes\": [\n", "\n]\n}\n") { "  " + writeFigure(it) }
+
+    /** Version 2 would lose angles and links, but it reads everything else and keeps figures it does not know. */
+    private fun versionOf(figures: List<Figure>) = if (figures.any { it.angle != 0.0 || it.links.isNotEmpty() }) VERSION else 2
 
     /** Throws an exception if the text is not a drawing this version can safely rewrite. */
     fun read(text: String): List<Figure> {
@@ -36,6 +39,8 @@ object DrawFormat {
         figure.to?.let { json.add("to", writeCell(it)) }
         if (figure.points.isNotEmpty()) json.add("points", JsonArray().apply { figure.points.forEach { add(writeOffset(it)) } })
         figure.bend?.let { json.add("bend", writeOffset(it)) }
+        figure.tail?.let { json.add("tail", writeOffset(it)) }
+        if (figure.angle != 0.0) json.addProperty("angle", round(figure.angle))
         figure.fromShape?.let { json.addProperty("fromShape", it) }
         figure.toShape?.let { json.addProperty("toShape", it) }
         val s = figure.style
@@ -57,6 +62,10 @@ object DrawFormat {
             if (it.align != Align.LEFT) json.addProperty("align", nameOf(it.align))
             if (it.valign != VAlign.TOP) json.addProperty("valign", nameOf(it.valign))
         }
+        figure.link?.let { json.addProperty("link", it.toString()) }
+        if (figure.linkCode.isNotEmpty()) {
+            json.add("linkCode", JsonObject().apply { figure.linkCode.forEach { (link, code) -> addProperty(link.toString(), code) } })
+        }
         return json.toString()
     }
 
@@ -75,6 +84,8 @@ object DrawFormat {
             to = to,
             points = json.getAsJsonArray("points")?.map { readOffset(it.asJsonArray) }.orEmpty(),
             bend = json.getAsJsonArray("bend")?.let(::readOffset),
+            tail = json.getAsJsonArray("tail")?.let(::readOffset),
+            angle = if (type.isLinear) 0.0 else json.get("angle")?.asDouble ?: 0.0,
             fromShape = json.get("fromShape")?.asString,
             toShape = json.get("toShape")?.asString,
             style = Style(
@@ -95,6 +106,8 @@ object DrawFormat {
                     json.enum("align", Align.LEFT), json.enum("valign", VAlign.TOP),
                 )
             },
+            link = json.get("link")?.let { readLink(it.asString) },
+            linkCode = json.getAsJsonObject("linkCode")?.entrySet()?.associate { readLink(it.key) to it.value.asString }.orEmpty(),
         )
     }
 
@@ -118,6 +131,8 @@ object DrawFormat {
         json.get("line").asInt.coerceAtLeast(1), json.get("col").asInt.coerceAtLeast(1),
         json.get("x").asDouble, json.get("y").asDouble, json.get("code")?.asString,
     )
+
+    private fun readLink(text: String) = requireNotNull(Link.parse(text)) { "bad link '$text', expected path:line" }
 
     private fun writeOffset(offset: Offset) = JsonArray().apply { add(round(offset.dx)); add(round(offset.dy)) }
     private fun readOffset(json: JsonArray) = Offset(json[0].asDouble, json[1].asDouble)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the Code Draw command line tool. Downloads it from GitHub on the first run. Needs Java 17 or newer.
 set -euo pipefail
-version=0.2.1
-sha256=a0ee80ef090b6341e777eb033fd47badfeb810fc32aa72986780b9f9675e5b15
+version=0.3.0
+sha256=ffb2bc0ad250955faa4803c39b488486318327acd7cb948f8f0a6ada376ab362
 url="https://github.com/NuclearBand/code-draw/releases/download/v$version/code-draw-cli-$version.tar.gz"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/code-draw"
 home="$cache/code-draw-cli-$version"

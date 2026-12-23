@@ -28,14 +28,28 @@ Settings → Plugins → Marketplace → [**Code Draw**](https://plugins.jetbrai
 | Arrow, Line | `A` `5`, `L` `6` | an arrow sticks to a shape and follows it; pull the middle point to bend |
 | Freehand | `P` `7` | |
 | Text | `T` `8` | or double click an empty place |
+| Curly Brace | `B` `9` | drag along the lines; downwards it points to the right, upwards to the left; pull the tip to move it. Its text stands at the tip |
+| Speech Bubble | `C` | drag the end of the tail to what you talk about |
 | Eraser | `E` `0` | |
 
-- Double click a figure or press `Enter` to edit its text, font and colors. Text size is in code lines: 2 is exactly two lines.
+- The round handle turns the selected figures, `Shift` keeps to steps of 15°. `Ctrl+←` and `Ctrl+→` do the same from the keyboard.
+- Double click a figure or press `Enter` to edit its text, font, colors and link. Text size is in code lines: 2 is exactly two lines.
 - The toolbar has color, fill and style: width, dashes, sloppiness, corners, hachure, arrowheads, opacity.
   They apply to the selected figures and to those drawn later.
 - `Shift` keeps angles and squares even, or adds to the selection. `Ctrl` does not attach an arrow. `Alt` while moving makes a copy.
 - `Ctrl+C/X/V`, `Ctrl+D`, `Ctrl+A`, `Delete`, arrow keys (5 steps with `Shift`), `Ctrl+]` and `Ctrl+[` to reorder.
 - `Q` keeps the tool after drawing. `Esc` clears the selection, then leaves the mode. `Ctrl+Z` is shared with the code.
+
+### Links
+
+A click on a link opens the file at the line. In the drawing mode use `Ctrl+Click`.
+
+- In a text: `../Billing/Discount.cs:42` or `[title](../Billing/Discount.cs:42)`.
+- On any figure: the last field of its dialog. Such a figure has a small ↗ nearby.
+- The quick way: **Copy Link for Drawing** in the context menu of the target line, then `Ctrl+V` in the drawing mode.
+
+Paths are relative to the folder of the file with the drawing. The text of the target line is remembered,
+so the link still leads to it when the line moves.
 
 ## For agents
 
@@ -79,6 +93,8 @@ JSON with one figure per line, so diffs stay readable. A point looks like this:
 - `line` and `col` count from 1; the column may be past the line end;
 - `x`, `y` are the place inside the symbol cell: (0, 0) is the top left corner, (1, 1) is the bottom right one;
 - `code` is the text of the line, by which it is found if the code was edited without the plugin.
+
+Files with turned figures or links have version 3, which Code Draw 0.2 does not open. The others stay readable for it.
 
 A file that cannot be read, for example with a merge conflict, is never overwritten.
 Unity makes `.meta` files for drawings inside `Assets`.

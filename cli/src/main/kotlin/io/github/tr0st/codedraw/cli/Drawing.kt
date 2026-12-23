@@ -8,11 +8,15 @@ import io.github.tr0st.codedraw.core.FigurePainter
 import io.github.tr0st.codedraw.core.FigureType
 import io.github.tr0st.codedraw.core.Head
 import io.github.tr0st.codedraw.core.Label
+import io.github.tr0st.codedraw.core.Link
 import io.github.tr0st.codedraw.core.Offset
+import io.github.tr0st.codedraw.core.Placed
 import io.github.tr0st.codedraw.core.Relocator
 import io.github.tr0st.codedraw.core.Style
 import io.github.tr0st.codedraw.core.VAlign
+import io.github.tr0st.codedraw.core.withLinks
 import java.awt.Color
+import java.awt.geom.Point2D
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -24,6 +28,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** Drawings of one code file with the commands that change them. */
 class Drawing(private val codeFile: Path) {
@@ -69,6 +74,7 @@ class Drawing(private val codeFile: Path) {
             "add" -> add(options)
             "edit" -> edit(options)
             "move" -> move(options)
+            "rotate" -> rotate(options)
             "delete" -> delete(options)
             else -> throw UsageError("unknown command '$command', see code-draw help")
         }
@@ -114,6 +120,24 @@ class Drawing(private val codeFile: Path) {
         return figures.filter { it.id in ids }.joinToString("\n", transform = ::describe)
     }
 
+    private fun rotate(o: Options): String {
+        val degrees = o.number("by") ?: 0.0
+        if (o.values.isEmpty() || degrees == 0.0) throw UsageError("rotate needs ids and --by DEGREES")
+        val ids = o.values.map { find(it).also { f -> if (f.type == null) throw UsageError("figure '${f.id}' was made by a newer version") }.id }.toSet()
+        // An arrow turned without its figure comes off.
+        val placed = connected().filter { it.figure.id in ids }.map { p ->
+            p.copy(figure = p.figure.copy(fromShape = p.figure.fromShape.takeIf { it in ids }, toShape = p.figure.toShape.takeIf { it in ids }))
+        }
+        val pivot = painter.pivot(placed)
+        val turned = placed.associate { old ->
+            val new = painter.rotate(old, pivot, degrees)
+            val isSame = new.a.distance(old.a) < 1e-6
+            old.figure.id to if (isSame) new.figure else new.figure.copy(from = cell(new.a), to = new.b?.let(::cell))
+        }
+        figures = figures.map { turned[it.id] ?: it }
+        return figures.filter { it.id in ids }.joinToString("\n", transform = ::describe)
+    }
+
     private fun delete(o: Options): String {
         val ids = if (o.flag("all")) figures.map { it.id }.toSet() else o.values.map { find(it).id }.toSet()
         if (ids.isEmpty() && figures.isNotEmpty()) throw UsageError("delete needs ids or --all")
@@ -151,9 +175,12 @@ class Drawing(private val codeFile: Path) {
         val text = o.take("text")?.replace("\\n", "\n")
         if (needsText && text.isNullOrEmpty()) throw UsageError("a text figure needs --text")
         val isText = type == FigureType.TEXT
+        val angle = o.number("angle")
+        if (type.isLinear && angle != null) throw UsageError("a ${DrawFormat.nameOf(type)} has no --angle, move its ends or use code-draw rotate")
+        val link = o.take("link")
         val base = figure.label ?: if (text == null) null else Label(
             text, "JetBrains Mono", 1.0, color,
-            if (isText) Align.LEFT else Align.CENTER, if (isText) VAlign.TOP else VAlign.MIDDLE,
+            if (isText || type == FigureType.BRACE) Align.LEFT else Align.CENTER, if (isText) VAlign.TOP else VAlign.MIDDLE,
         )
         val font = o.take("font")
         val size = positive(o.number("font-size"), "--font-size")
@@ -167,8 +194,40 @@ class Drawing(private val codeFile: Path) {
             text = text ?: base.text, font = font ?: base.font, size = size ?: base.size, color = textColor ?: base.color,
             align = align ?: base.align, valign = valign ?: base.valign,
         )
-        return figure.copy(style = style, label = label)
+        val changed = figure.copy(
+            style = style, label = label, angle = angle?.let { (it % 360 + 360) % 360 } ?: figure.angle,
+            link = if (link == null) figure.link else if (link == "none") null
+            else Link.parse(link) ?: throw UsageError("bad link '$link', expected PATH:LINE, for example ../Order.cs:42"),
+        )
+        return if (text == null && link == null) changed else prepareLinks(changed)
     }
+
+    /** Paths in links are relative to the folder of the code. Those from the current directory are fixed. */
+    private fun prepareLinks(figure: Figure): Figure {
+        val folder = codeFile.toAbsolutePath().normalize().parent
+        val prepared = figure.withLinks(
+            normalize = { link ->
+                val here = Path.of(link.path).toAbsolutePath().normalize()
+                if (link.path.isEmpty() || folder.resolve(link.path).isRegularFile() || !here.isRegularFile()) link
+                else Link(folder.relativize(here).joinToString("/"), link.line)
+            },
+            lineText = { linesOf(it)?.getOrNull(it.line - 1) },
+        )
+        // What only looks like a link may be anything, for example a piece of a log.
+        val titled = prepared.label?.text?.lines().orEmpty().map(Link::read)
+            .flatMap { line -> line.links.filter { (range, link) -> line.text.substring(range) != link.toString() }.map { it.second } }
+        for (link in listOfNotNull(prepared.link) + titled) {
+            val target = linesOf(link) ?: throw UsageError("no such file: ${link.path}, paths of links are relative to $folder")
+            if (link.line > target.size) throw UsageError("${link.path} has only ${target.size} lines")
+        }
+        return prepared
+    }
+
+    private fun linesOf(link: Link): List<String>? = if (link.path.isEmpty()) lines else
+        codeFile.toAbsolutePath().normalize().parent.resolve(link.path).takeIf { it.isRegularFile() }?.let {
+            // Not readText, which fails on binary files.
+            String(Files.readAllBytes(it), Charsets.UTF_8).removePrefix("\uFEFF").lines()
+        }
 
     private fun applyPlace(figure: Figure, o: Options, isNew: Boolean): Figure {
         val type = figure.type!!
@@ -182,11 +241,17 @@ class Drawing(private val codeFile: Path) {
         val fromShape = o.take("from-shape")?.let { target(it, figure.id) }
         val toShape = o.take("to-shape")?.let { target(it, figure.id) }
         val unbind = o.flag("unbind")
-        if (!type.isLinear && (bend != null || fromShape != null || toShape != null || unbind)) {
-            throw UsageError("--bend, --from-shape, --to-shape and --unbind are for lines and arrows")
+        val tail = o.take("tail")
+        val side = o.take("side")
+        if (!type.isConnector && (fromShape != null || toShape != null || unbind)) {
+            throw UsageError("--from-shape, --to-shape and --unbind are for lines and arrows")
         }
+        if (!type.isLinear && bend != null) throw UsageError("--bend is for lines, arrows and braces")
         if (type != FigureType.CURVE && points != null) throw UsageError("--points is for curves")
-        if (!type.isBox && (around != null || size != null)) throw UsageError("--around and --size are for rect, ellipse and diamond")
+        if (type != FigureType.BUBBLE && tail != null) throw UsageError("--tail is for bubbles")
+        if (side != null && (type != FigureType.BRACE || around == null)) throw UsageError("--side is for braces with --around")
+        if (!type.isBox && size != null) throw UsageError("--size is for rect, ellipse, diamond and bubble")
+        if (!type.isBox && type != FigureType.BRACE && around != null) throw UsageError("--around is not for ${DrawFormat.nameOf(type)}")
         if (!type.hasEnd && to != null) throw UsageError("${DrawFormat.nameOf(type)} has no --to")
 
         var result = figure.copy(
@@ -198,7 +263,7 @@ class Drawing(private val codeFile: Path) {
         when {
             around != null -> {
                 if (listOfNotNull(at, size, from, to).isNotEmpty()) throw UsageError("--around cannot be used with --at, --size, --from and --to")
-                around(around, type).let { (a, b) -> result = result.copy(from = a, to = b) }
+                (if (type == FigureType.BRACE) beside(around, side ?: "right") else around(around, type)).let { (a, b) -> result = result.copy(from = a, to = b) }
             }
             at != null || size != null -> {
                 if (from != null || to != null) throw UsageError("--at and --size cannot be used with --from and --to")
@@ -209,24 +274,34 @@ class Drawing(private val codeFile: Path) {
                         ?: throw UsageError("--at needs --size COLS,LINES or --text to take the size from")
                     result = result.copy(to = shifted(start, cols, rows))
                 } else if (type.isLinear) {
-                    throw UsageError("lines and arrows are placed with --from and --to")
+                    throw UsageError("a ${DrawFormat.nameOf(type)} is placed with --from and --to")
                 }
             }
             else -> {
-                val inCell = if (type.isBox) 0.0 to 1.0 else 0.5 to 0.5
-                val first = if (type == FigureType.TEXT) 0.0 else inCell.first
-                val start = from?.let { point(it, first, first) } ?: fromShape?.let { middleOf(it) }
-                val end = to?.let { point(it, inCell.second, inCell.second) } ?: toShape?.let { middleOf(it) }
+                // Boxes and braces take the lines of their ends as a whole.
+                val isWhole = type.isBox || type == FigureType.BRACE || type == FigureType.TEXT
+                val x = if (type.isBox || type == FigureType.TEXT) 0.0 to 1.0 else 0.5 to 0.5
+                val y = if (isWhole) 0.0 to 1.0 else 0.5 to 0.5
+                val start = from?.let { point(it, x.first, y.first) } ?: fromShape?.let { middleOf(it) }
+                val end = to?.let { point(it, x.second, y.second) } ?: toShape?.let { middleOf(it) }
                 if (isNew && start == null) throw UsageError(placeHelp(type))
                 if (isNew && type.hasEnd && end == null) throw UsageError(placeHelp(type))
                 result = result.copy(from = start ?: figure.from, to = end ?: figure.to)
             }
+        }
+        if (tail != null) {
+            val p = place(result)
+            val box = painter.box(p)
+            result = result.copy(tail = if (tail == "none") null else painter.unturned(p, place(result.copy(from = point(tail, 0.5, 0.5))).a).let {
+                Offset((it.x - box.centerX) / CELL_WIDTH, (it.y - box.centerY) / CELL_HEIGHT)
+            })
         }
         if (type == FigureType.CURVE && result.points.size < 2) throw UsageError("a curve needs --points \"0,0 3,1 6,0\"")
         return result
     }
 
     private fun placeHelp(type: FigureType) = when {
+        type == FigureType.BRACE -> "say where: --around LINES or --from POINT --to POINT"
         type.isBox -> "say where: --around LINES, --at POINT or --from POINT --to POINT"
         type.isLinear -> "say where: --from POINT or --from-shape ID, and --to POINT or --to-shape ID"
         else -> "say where: --at POINT"
@@ -234,24 +309,24 @@ class Drawing(private val codeFile: Path) {
 
     private fun target(id: String, own: String): String {
         val type = find(id).type
-        if (id == own || type == null || !type.isBox && type != FigureType.TEXT) throw UsageError("'$id' is not a figure an arrow can be attached to")
+        if (id == own || type?.isTarget != true) throw UsageError("'$id' is not a figure an arrow can be attached to")
         return id
     }
 
-    private fun middleOf(id: String): CellPoint {
-        val figure = find(id)
-        val (cols, rows) = sizeOf(figure)
-        return shifted(figure.from, cols / 2, rows / 2)
-    }
+    private fun middleOf(id: String): CellPoint = cell(painter.pivot(listOf(place(find(id)))))
+
+    private fun place(figure: Figure): Placed = TextGrid(lines, CELL_WIDTH, CELL_HEIGHT).place(listOf(figure)).single()
+    private fun connected(): List<Placed> = painter.connect(TextGrid(lines, CELL_WIDTH, CELL_HEIGHT).place(figures))
+    private fun cell(point: Point2D): CellPoint = shifted(CellPoint(1, 1, 0.0, 0.0), point.x / CELL_WIDTH, point.y / CELL_HEIGHT)
 
     /** Columns and lines the figure takes. */
     private fun sizeOf(figure: Figure): Pair<Double, Double> {
-        val grid = TextGrid(lines, CELL_WIDTH, CELL_HEIGHT)
-        val b = painter.bounds(grid.place(listOf(figure)).single())
+        val b = painter.box(place(figure))
         return b.width / CELL_WIDTH to b.height / CELL_HEIGHT
     }
 
-    private fun boxSize(label: Label): Pair<Double, Double> = painter.measure(label).let { it.dx + 2 to it.dy }
+    /** With a reserve, since the height of lines, which the text depends on, varies between editors. */
+    private fun boxSize(label: Label): Pair<Double, Double> = painter.measure(label).let { it.dx * 1.15 + 2 to it.dy }
 
     /** Works in screen columns, so that boxes keep the width even if lines have tabs. */
     private fun shifted(p: CellPoint, cols: Double, rows: Double): CellPoint {
@@ -272,13 +347,16 @@ class Drawing(private val codeFile: Path) {
         return CellPoint(line, index + 1, (x - start) / (grid.visualColumn(line, index + 1) - start), y)
     }
 
-    private fun around(text: String, type: FigureType): Pair<CellPoint, CellPoint> {
+    /** Lines and screen columns, 0-based and without the last one, taken by `12-15` or `12:/text/`. */
+    private class Area(val first: Int, val last: Int, val left: Int, val right: Int)
+
+    private fun area(text: String): Area {
         val grid = TextGrid(lines, 1.0, 1.0)
         val needle = Regex("(\\d+):/(.+)/").matchEntire(text)
         val first: Int
         val last: Int
-        var left: Int
-        var right: Int
+        val left: Int
+        val right: Int
         if (needle != null) {
             first = existingLine(needle.groupValues[1])
             last = first
@@ -295,6 +373,29 @@ class Drawing(private val codeFile: Path) {
             left = used.minOf { line -> grid.visualColumn(line, lines[line - 1].indexOfFirst { !it.isWhitespace() }) }
             right = used.maxOf { line -> grid.visualColumn(line, lines[line - 1].trimEnd().length) }
         }
+        return Area(first, last, left, right)
+    }
+
+    /** Ends of a brace that points away from the lines. */
+    private fun beside(text: String, side: String): Pair<CellPoint, CellPoint> {
+        val area = area(text)
+        val grid = TextGrid(lines, 1.0, 1.0)
+        fun top(column: Double) = cellAt(grid, area.first, maxOf(0.0, column), 0.0)
+        fun bottom(column: Double) = cellAt(grid, area.last, maxOf(0.0, column), 1.0)
+        return when (side) {
+            "right" -> top(area.right + 1.0) to bottom(area.right + 1.0)
+            "left" -> bottom(area.left - 1.0) to top(area.left - 1.0)
+            "top" -> top(area.left.toDouble()) to top(area.right.toDouble())
+            "bottom" -> bottom(area.right.toDouble()) to bottom(area.left.toDouble())
+            else -> throw UsageError("unknown value '$side', expected one of: right, left, top, bottom")
+        }
+    }
+
+    private fun around(text: String, type: FigureType): Pair<CellPoint, CellPoint> {
+        val area = area(text)
+        val (first, last) = area.first to area.last
+        val (left, right) = area.left to area.right
+        val grid = TextGrid(lines, 1.0, 1.0)
         // An ellipse and a diamond must be bigger for the corners of the text to stay inside.
         val extra = when (type) {
             FigureType.ELLIPSE -> 0.21
@@ -338,6 +439,24 @@ class Drawing(private val codeFile: Path) {
         return index
     }
 
+    fun describe(figure: Figure): String {
+        if (figure.type == null) return "${figure.id}  made by a newer version"
+        fun at(p: CellPoint) = "${p.line}:${p.col}"
+        return buildString {
+            append("${figure.id}  ${DrawFormat.nameOf(figure.type!!)}  ")
+            append(figure.fromShape?.let { "[$it]" } ?: at(figure.from))
+            figure.to?.let { to -> append(" -> ").append(figure.toShape?.let { "[$it]" } ?: at(to)) }
+            append("  ${DrawFormat.colorToHex(figure.style.color)}")
+            if (figure.angle != 0.0) append("  turned by ${figure.angle.roundToInt()}")
+            figure.label?.text?.takeIf { it.isNotEmpty() }?.let { append("  \"${it.replace("\n", "\\n")}\"") }
+            figure.link?.let { append("  link $it") }
+            for (link in figure.links) {
+                val line = linesOf(link)?.let { link.locate(it, figure.linkCode[link]) } ?: continue
+                if (line != link.line) append("  ($link is now line $line)")
+            }
+        }
+    }
+
     companion object {
         private const val CELL_WIDTH = 8.0
         private const val CELL_HEIGHT = 22.0
@@ -357,18 +476,6 @@ class Drawing(private val codeFile: Path) {
             val last = match.groupValues[2].ifEmpty { match.groupValues[1] }.toInt()
             if (first < 1 || last < first) throw UsageError("bad lines '$text'")
             return first..last
-        }
-
-        fun describe(figure: Figure): String {
-            if (figure.type == null) return "${figure.id}  made by a newer version"
-            fun at(p: CellPoint) = "${p.line}:${p.col}"
-            return buildString {
-                append("${figure.id}  ${DrawFormat.nameOf(figure.type!!)}  ")
-                append(figure.fromShape?.let { "[$it]" } ?: at(figure.from))
-                figure.to?.let { to -> append(" -> ").append(figure.toShape?.let { "[$it]" } ?: at(to)) }
-                append("  ${DrawFormat.colorToHex(figure.style.color)}")
-                figure.label?.text?.takeIf { it.isNotEmpty() }?.let { append("  \"${it.replace("\n", "\\n")}\"") }
-            }
         }
     }
 }

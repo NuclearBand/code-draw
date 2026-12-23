@@ -79,6 +79,8 @@ class DrawToolbar(private val overlay: DrawOverlay) : JPanel(BorderLayout()) {
         group.add(ToolAction(Tool.LINE, "Line", icon("line"), "L", "6"))
         group.add(ToolAction(Tool.CURVE, "Freehand", icon("curve"), "P", "7"))
         group.add(ToolAction(Tool.TEXT, "Text", icon("text"), "T", "8"))
+        group.add(ToolAction(Tool.BRACE, "Curly Brace", icon("brace"), "B", "9"))
+        group.add(ToolAction(Tool.BUBBLE, "Speech Bubble", icon("bubble"), "C"))
         group.add(ToolAction(Tool.ERASER, "Eraser", icon("eraser"), "E", "0"))
         group.add(KeepToolAction())
         group.addSeparator()
@@ -86,7 +88,7 @@ class DrawToolbar(private val overlay: DrawOverlay) : JPanel(BorderLayout()) {
         group.add(ColorAction("Fill", { it.fill }) { color -> overlay.changeStyle { it.copy(fill = color) } })
         group.add(StyleAction())
         group.addSeparator()
-        group.add(command("Edit Text", AllIcons.Actions.Edit, "ENTER", isEnabled = { overlay.selected.size == 1 }) { overlay.editSelectedLabel() })
+        group.add(command("Edit Text and Link", AllIcons.Actions.Edit, "ENTER", isEnabled = { overlay.selected.size == 1 }) { overlay.editSelectedLabel() })
         group.add(command("Bring to Front", AllIcons.Actions.MoveUp, "control CLOSE_BRACKET") { overlay.reorderSelected(true) })
         group.add(command("Send to Back", AllIcons.Actions.MoveDown, "control OPEN_BRACKET") { overlay.reorderSelected(false) })
         group.add(command("Delete", AllIcons.General.Remove, "DELETE", "BACK_SPACE") { overlay.deleteSelected() })
@@ -103,6 +105,9 @@ class DrawToolbar(private val overlay: DrawOverlay) : JPanel(BorderLayout()) {
             command("Move", null, key) { overlay.moveSelected(cols, lines) }
             command("Move Far", null, "shift $key") { overlay.moveSelected(cols * 5, lines * 5) }
         }
+
+        command("Rotate Left", null, "control LEFT") { overlay.rotateSelected(-15.0) }
+        command("Rotate Right", null, "control RIGHT") { overlay.rotateSelected(15.0) }
 
         val bar = ActionManager.getInstance().createActionToolbar("CodeDraw", group, true)
         bar.targetComponent = overlay
