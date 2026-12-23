@@ -72,17 +72,29 @@ object Look {
 }
 
 /** A floating panel with round corners and a shadow. */
-class Island(content: JComponent, padding: Int, private val color: Color = Look.ISLAND, right: Int = padding) : JPanel(BorderLayout()) {
+class Island(content: JComponent, private val padding: Int, private val color: Color = Look.ISLAND, private val right: Int = padding) : JPanel(BorderLayout()) {
+    /** Only the content is left. */
+    var isFlat = false
+        set(value) {
+            field = value
+            updateBorder()
+        }
+
     init {
         isOpaque = false
-        border = JBUI.Borders.empty(SHADOW + padding, SHADOW + padding, SHADOW + padding, SHADOW + right)
+        updateBorder()
         add(content)
         // The mouse must not reach the code below.
         addMouseListener(object : MouseAdapter() {})
         cursor = Cursor.getDefaultCursor()
     }
 
+    private fun updateBorder() {
+        border = if (isFlat) JBUI.Borders.empty() else JBUI.Borders.empty(SHADOW + padding, SHADOW + padding, SHADOW + padding, SHADOW + right)
+    }
+
     override fun paintComponent(g: Graphics) {
+        if (isFlat) return
         val g2 = Look.smooth(g)
         val edge = JBUIScale.scale(SHADOW).toDouble()
         for (i in SHADOW downTo 1) {
@@ -118,7 +130,7 @@ class IslandButton(
     private var isPressed = false
 
     init {
-        accessibleContext?.accessibleName = title
+        name = title
         HelpTooltip().setPlainTextTitle(title).also { if (shortcut != null) it.setShortcut(shortcut) }.installOn(this)
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addMouseListener(object : MouseAdapter() {
@@ -185,7 +197,7 @@ class IslandButton(
 class Swatch(private val title: String, private val color: () -> Color?, private val isOn: () -> Boolean, private val action: (Swatch) -> Unit) : JComponent() {
     init {
         toolTipText = title
-        accessibleContext?.accessibleName = title
+        name = title
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addMouseListener(object : MouseAdapter() {
             override fun mouseReleased(e: MouseEvent) {
@@ -229,7 +241,7 @@ class Slider(private val value: () -> Int, private val preview: (Int) -> Unit, p
 
     init {
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        accessibleContext?.accessibleName = "Opacity"
+        name = "Opacity"
         val mouse = object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) = drag(e)
             override fun mouseDragged(e: MouseEvent) = drag(e)

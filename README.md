@@ -31,6 +31,7 @@ Or download `code-draw-<version>.zip` from [releases](https://github.com/Nuclear
 ## Drawing
 
 `Alt+Shift+D` (or Tools → Draw over Code) turns the drawing mode on and off, the Done button turns it off.
+The pin at the right keeps the tools above the code all the time: pick one, draw, click past the figures and go on typing.
 The panels and the keys are those of [Excalidraw](https://excalidraw.com), so there is little to learn if you know it.
 
 ![The drawing mode](docs/screenshot-diagram.png)

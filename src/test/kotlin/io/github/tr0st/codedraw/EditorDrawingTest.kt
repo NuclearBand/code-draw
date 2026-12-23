@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.openapi.editor.LogicalPosition
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.TextEditor
@@ -49,6 +50,7 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
 
     override fun tearDown() {
         try {
+            DrawSettings.getInstance().isPinned = false
             close()
         } catch (e: Throwable) {
             addSuppressedException(e)
@@ -598,6 +600,39 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         val count = pane.componentCount
         overlay.setTool(null)
         assertEquals(count - 1, pane.componentCount)
+    }
+
+    fun `test pinned tools stay while the code is edited`() {
+        fun click(x: Int, y: Int) = drag(Tool.SELECT, x to y)
+        val lineHeight = editor.lineHeight
+        drag(Tool.RECT, 300 to 5, 400 to 60)
+        assertTrue(overlay.hasPanels)
+        click(20, lineHeight * 2 + 3)
+        assertEquals(Tool.SELECT, overlay.tool)
+        overlay.setTool(null)
+        assertFalse(overlay.hasPanels)
+
+        DrawSettings.getInstance().isPinned = true
+        DrawingManager.updatePanels()
+        assertTrue(overlay.hasPanels)
+        assertNull(overlay.tool)
+        assertFalse(overlay.contains(350, 30))
+        // One click is enough even if a figure is selected.
+        overlay.setTool(Tool.SELECT)
+        overlay.selectAll()
+        click(1500, lineHeight * 2 + 3)
+        assertNull(overlay.tool)
+        assertTrue(overlay.selected.isEmpty())
+        assertEquals(LogicalPosition(2, "\tint first;".length + 3), editor.caretModel.logicalPosition)
+        assertTrue(overlay.hasPanels)
+        // A frame still selects.
+        drag(Tool.SELECT, 280 to 1, 420 to 80)
+        assertEquals(1, overlay.selected.size)
+        assertEquals(Tool.SELECT, overlay.tool)
+        close()
+        open()
+        assertTrue(overlay.hasPanels)
+        assertNull(overlay.tool)
     }
 
     private fun Component.isShown(): Boolean = isVisible && (parent?.isShown() ?: true)

@@ -28,6 +28,11 @@
       with one figure per line.</p>
   ]]></description>
   <change-notes><![CDATA[
+    <p>0.5.0</p>
+    <ul>
+      <li>The pin beside the Done button keeps the tools above the code while it is edited. Pick a tool, draw,
+        and a click past the figures goes back to the code</li>
+    </ul>
     <p>0.4.0</p>
     <ul>
       <li>The drawing mode looks and works like Excalidraw: tools above the code, properties of figures at the side,

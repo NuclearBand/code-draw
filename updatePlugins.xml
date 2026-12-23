@@ -2,8 +2,8 @@
 <!-- Plugin repository for JetBrains IDEs, see Install in README.md.
      Change the version and the url after the GitHub release is published. -->
 <plugins>
-  <plugin id="nuclearband.rocks.codedraw" version="0.4.0"
-          url="https://github.com/NuclearBand/code-draw/releases/download/v0.4.0/code-draw-0.4.0.zip">
+  <plugin id="nuclearband.rocks.codedraw" version="0.5.0"
+          url="https://github.com/NuclearBand/code-draw/releases/download/v0.5.0/code-draw-0.5.0.zip">
     <idea-version since-build="262"/>
     <name>Code Draw</name>
     <vendor>NuclearBand</vendor>

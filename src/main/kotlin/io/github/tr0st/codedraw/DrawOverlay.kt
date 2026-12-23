@@ -90,11 +90,13 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     /** The scroll margin the editor had by itself. */
     private val ownColumns = editor.settings.additionalColumnsCount
     private var islands: DrawIslands? = null
+    val hasPanels get() = islands != null
     private var typing: TextTyping? = null
     val isTyping get() = typing != null
 
     /** While it is pressed, the mouse scrolls the code. */
     private var isSpacePressed = false
+    private var isDisposed = false
     private val lifetime = Disposer.newDisposable("CodeDraw overlay")
     private val resizeListener = object : ComponentAdapter() {
         override fun componentResized(e: ComponentEvent) = fitEditor()
@@ -136,7 +138,9 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     }
 
     fun dispose() {
+        isDisposed = true
         setTool(null)
+        updatePanels()
         ToolTipManager.sharedInstance().unregisterComponent(this)
         Disposer.dispose(lifetime)
         editor.contentComponent.removeComponentListener(resizeListener)
@@ -167,6 +171,12 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         fileEditor()?.let { if (manager.isRedoAvailable(it)) manager.redo(it) }
     }
 
+    /** Starts drawing if the file with drawings is all right. */
+    fun draw(value: Tool) {
+        val error = model.error
+        if (error == null) setTool(value) else notifyError(project, "Cannot read ${model.drawFileName}, drawing is off so as not to overwrite it: $error")
+    }
+
     fun setTool(value: Tool?) {
         if (typing != null) finishTyping()
         if (tool == value) return
@@ -175,15 +185,8 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         cancelDrag()
         if (value != Tool.SELECT) selection.clear()
         updateCursor()
-        if (value != null) {
-            if (islands == null) islands = DrawIslands(this).also { it.show(fileEditor()) }
-            requestFocusInWindow()
-        } else {
-            islands?.dispose(fileEditor())
-            islands = null
-            if (hadFocus) editor.contentComponent.requestFocusInWindow()
-        }
-        islands?.refresh()
+        updatePanels()
+        if (value != null) requestFocusInWindow() else if (hadFocus) editor.contentComponent.requestFocusInWindow()
         repaint()
     }
 
@@ -212,7 +215,15 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         typing?.focus() ?: requestFocusInWindow()
     }
 
+    /** The panels are shown while drawing, and pinned tools are always shown. */
     fun updatePanels() {
+        val fileEditor = fileEditor()
+        val isNeeded = tool != null || DrawSettings.getInstance().isPinned && fileEditor != null && !isDisposed
+        if (isNeeded && islands == null) islands = DrawIslands(this).also { it.show(fileEditor) }
+        if (!isNeeded) {
+            islands?.dispose(fileEditor)
+            islands = null
+        }
         islands?.refresh()
     }
 
@@ -251,8 +262,10 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         select(placed(geometry()).map { it.figure.id })
     }
 
-    /** Cancels the current action, then the tool, then the selection, then the drawing mode. */
-    /** Like in Excalidraw, it never ends the drawing, otherwise the next key of a tool would be typed into the code. */
+    /**
+     * Cancels the current action, then the tool, then the selection.
+     * Like in Excalidraw, it never ends the drawing, otherwise the next key of a tool would be typed into the code.
+     */
     fun escape() = when {
         drag != null -> {
             cancelDrag()
@@ -714,9 +727,17 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
                     commit("Move Drawing", changed)
                 }
             }
-            is Drag.Select -> Unit
+            is Drag.Select -> if (isClick && !e.isShiftDown && DrawSettings.getInstance().isPinned) editCode(e.point)
             is Drag.Erase -> delete(removed)
         }
+    }
+
+    /** With the tools always at hand, a click past the figures is enough to go on with the code. */
+    private fun editCode(point: Point) {
+        setTool(null)
+        editor.selectionModel.removeSelection()
+        editor.caretModel.removeSecondaryCarets()
+        editor.caretModel.moveToVisualPosition(editor.xyToVisualPosition(point))
     }
 
     /** Shows the changed figure and attaches the dragged end of an arrow. */

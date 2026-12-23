@@ -10,6 +10,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.Color
 import java.awt.Dimension
+import java.awt.Graphics
 import java.awt.Point
 import javax.swing.JComponent
 import javax.swing.JLayeredPane
@@ -20,6 +21,7 @@ import javax.swing.SwingConstants
  * Panels of the drawing mode, arranged like in Excalidraw: tools at the top, zoom and undo at the bottom, properties at the side.
  * The tools do not cover the code, since the first lines could not be scrolled out from under them.
  * The properties are at the right, where there is usually no code.
+ * Pinned tools take less place and stay when the code is edited, the other panels are only for drawing.
  */
 class DrawIslands(private val overlay: DrawOverlay) {
     private val editor = overlay.editor
@@ -31,20 +33,25 @@ class DrawIslands(private val overlay: DrawOverlay) {
 
     fun show(fileEditor: FileEditor?) {
         if (fileEditor != null) FileEditorManager.getInstance(overlay.project).addTopComponent(fileEditor, strip)
-        pane?.add(layer, Integer.valueOf(LAYER) as Any)
-        refresh()
     }
 
     fun dispose(fileEditor: FileEditor?) {
         commands.dispose()
         if (fileEditor != null) FileEditorManager.getInstance(overlay.project).removeTopComponent(fileEditor, strip)
-        pane?.remove(layer)
+        showLayer(false)
+    }
+
+    private fun showLayer(isShown: Boolean) {
+        if (isShown == (layer.parent != null)) return
+        if (isShown) pane?.add(layer, Integer.valueOf(LAYER) as Any) else pane?.remove(layer)
         pane?.repaint()
     }
 
     /** Shows the current tool and the properties of what is selected. */
     fun refresh() {
         strip.refresh()
+        showLayer(overlay.tool != null)
+        if (overlay.tool == null) return
         properties.refresh()
         layer.setBounds(0, 0, 0, 0)
         layer.doLayout()
@@ -59,19 +66,26 @@ class DrawIslands(private val overlay: DrawOverlay) {
 
     /** The panel with tools above the code. */
     private inner class Strip : JPanel(null) {
-        private var isCompact = false
-        private val buttonSize = { Dimension(if (isCompact) 27 else 36, 36) }
+        private val isPinned get() = DrawSettings.getInstance().isPinned
+        private var buttonWidth = 36
+        private val buttonSize = { Dimension(buttonWidth, if (isPinned) 28 else 36) }
         private val buttons = ArrayList<JComponent>()
         private val tools = Island(row(0, *parts()), 4)
         private val hint = JBLabel("", SwingConstants.CENTER).apply {
             foreground = Look.FAINT
             font = JBFont.label().deriveFont(JBUIScale.scale(12f))
         }
-        private val done = IslandButton(commands.finish.title, text = { "Done" }, shortcut = commands.finish.shortcut, buttonSize = { Dimension(56, 34) }, isPrimary = true) { overlay.setTool(null) }
+        private val done = IslandButton(
+            commands.finish.title, text = { "Done" }, shortcut = commands.finish.shortcut, buttonSize = { Dimension(56, if (isPinned) 24 else 34) }, isPrimary = true,
+        ) { overlay.setTool(null) }
+        private val pin = IslandButton(
+            "Keep the tools while the code is edited", icon = Look.icon("pin").let { { it } }, buttonSize = { if (isPinned) Dimension(28, 28) else Dimension(34, 34) },
+            base = null, isOn = { isPinned },
+        ) { commands.togglePin() }
 
         init {
             isOpaque = true
-            listOf(tools, hint, done).forEach(::add)
+            listOf(tools, hint, done, pin).forEach(::add)
         }
 
         private fun parts(): Array<JComponent> {
@@ -85,7 +99,7 @@ class DrawIslands(private val overlay: DrawOverlay) {
                 IslandButton(
                     command.title, icon = { icon }, key = command.shortcut.take(1).takeIf { tool != Tool.HAND }, shortcut = command.shortcuts, buttonSize = buttonSize, base = null,
                     isOn = { overlay.tool == tool },
-                ) { overlay.setTool(tool) }
+                ) { overlay.draw(tool) }
             }
             buttons.add(keep)
             buttons.addAll(tools)
@@ -94,34 +108,75 @@ class DrawIslands(private val overlay: DrawOverlay) {
         }
 
         override fun getBackground(): Color = editor.backgroundColor
-        override fun getPreferredSize() = Dimension(100, tools.preferredSize.height + hint.preferredSize.height + JBUIScale.scale(4))
+        override fun getPreferredSize() = Dimension(
+            100, if (isPinned) JBUIScale.scale(35) else tools.preferredSize.height + hint.preferredSize.height + JBUIScale.scale(4),
+        )
 
         override fun setBounds(x: Int, y: Int, width: Int, height: Int) {
-            val compact = width < JBUIScale.scale(buttons.size * 36 + 40) + (done.preferredSize.width + JBUIScale.scale(12)) * 2
-            if (compact != isCompact) {
-                isCompact = compact
-                buttons.forEach { it.invalidate() }
-            }
+            fitButtons(width)
             super.setBounds(x, y, width, height)
         }
 
+        /** Narrower buttons for a narrow editor. */
+        private fun fitButtons(width: Int) {
+            val end = done.preferredSize.width + pin.preferredSize.width + JBUIScale.scale(18)
+            val fitting = if (isPinned) {
+                ((width - end - JBUIScale.scale(18)) / buttons.size / JBUIScale.scale(1f)).toInt().coerceIn(20, 30)
+            } else {
+                if (width < JBUIScale.scale(buttons.size * 36 + 40) + end * 2) 27 else 36
+            }
+            if (fitting == buttonWidth) return
+            buttonWidth = fitting
+            buttons.forEach { it.invalidate() }
+        }
+
         override fun doLayout() {
+            val gap = JBUIScale.scale(6)
             val size = tools.preferredSize
-            val gap = JBUIScale.scale(12)
             val doneSize = done.preferredSize
-            val doneX = width - doneSize.width - gap
+            val pinSize = pin.preferredSize
+            val pinX = width - pinSize.width - gap
+            val doneX = pinX - doneSize.width - gap
+            val hintHeight = hint.preferredSize.height
+            if (isPinned) {
+                fun middle(part: Dimension) = (height - 1 - part.height) / 2
+                val left = JBUIScale.scale(4)
+                tools.setBounds(left, middle(size), size.width, size.height)
+                pin.setBounds(pinX, middle(pinSize), pinSize.width, pinSize.height)
+                done.setBounds(doneX, middle(doneSize), doneSize.width, doneSize.height)
+                val hintX = left + size.width + gap * 2
+                hint.setBounds(hintX, (height - 1 - hintHeight) / 2, maxOf(0, doneX - gap - hintX), hintHeight)
+                return
+            }
             tools.setBounds(minOf((width - size.width) / 2, doneX - size.width).coerceAtLeast(0), 0, size.width, size.height)
             if (size.width <= doneX) {
                 done.setBounds(doneX, (size.height - doneSize.height) / 2, doneSize.width, doneSize.height)
-                hint.setBounds(0, size.height, width, hint.preferredSize.height)
+                pin.setBounds(pinX, (size.height - pinSize.height) / 2, pinSize.width, pinSize.height)
+                hint.setBounds(0, size.height, width, hintHeight)
             } else {
                 // In a narrow editor there is only a place beside the hint.
                 done.setBounds(doneX, size.height, doneSize.width, height - size.height)
-                hint.setBounds(0, size.height, doneX, hint.preferredSize.height)
+                pin.setBounds(pinX, size.height, pinSize.width, height - size.height)
+                hint.setBounds(0, size.height, doneX, hintHeight)
             }
         }
 
+        override fun paintComponent(g: Graphics) {
+            super.paintComponent(g)
+            if (!isPinned) return
+            g.color = Look.LINE
+            g.fillRect(0, height - 1, width, 1)
+        }
+
         fun refresh() {
+            if (tools.isFlat != isPinned) {
+                tools.isFlat = isPinned
+                hint.horizontalAlignment = if (isPinned) SwingConstants.LEFT else SwingConstants.CENTER
+                fitButtons(width)
+                (buttons + done + pin).forEach { it.invalidate() }
+                revalidate()
+            }
+            done.isVisible = overlay.tool != null
             // A blank hint keeps the height.
             hint.text = hint().ifEmpty { " " }
             repaint()
@@ -130,6 +185,7 @@ class DrawIslands(private val overlay: DrawOverlay) {
         private fun hint(): String {
             val single = overlay.selected.singleOrNull()
             return when {
+                overlay.tool == null -> ""
                 overlay.isTyping -> "Esc or Ctrl+Enter to finish the text. A link: path/File.cs:42 or [title](path/File.cs:42)"
                 overlay.tool == Tool.HAND -> "Drag to scroll the code"
                 overlay.tool == Tool.ERASER -> "Drag over what is to be erased"
@@ -143,6 +199,7 @@ class DrawIslands(private val overlay: DrawOverlay) {
                 single != null && single.label != null -> "Enter or a double click to edit the text, Ctrl+K to edit the link"
                 single != null -> "Enter or a double click to add a text, Ctrl+K to add a link"
                 overlay.selected.isNotEmpty() -> "Shift+click to select more, Alt+drag to copy"
+                isPinned -> "Click past the figures to edit the code"
                 else -> "Drag with Space pressed to scroll the code, Ctrl+click opens a link" +
                     commands.finish.shortcut.let { if (it.isEmpty()) "" else ", $it goes back to the code" }
             }

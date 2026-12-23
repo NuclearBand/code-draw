@@ -27,6 +27,7 @@ class DrawSettings : PersistentStateComponent<DrawSettings.Values> {
         /** A figure in the format of `.draw` files. */
         var template = ""
         var keepTool = false
+        var isPinned = false
     }
 
     private var values = Values()
@@ -42,6 +43,13 @@ class DrawSettings : PersistentStateComponent<DrawSettings.Values> {
         get() = values.keepTool
         set(value) {
             values.keepTool = value
+        }
+
+    /** The tools stay above the code while it is edited. */
+    var isPinned: Boolean
+        get() = values.isPinned
+        set(value) {
+            values.isPinned = value
         }
 
     var style: Style

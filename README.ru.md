@@ -29,6 +29,7 @@ rider installPlugins nuclearband.rocks.codedraw https://raw.githubusercontent.co
 ## Плагин
 
 `Alt+Shift+D` (или Tools → Draw over Code) включает и выключает режим рисования, выключает его и кнопка Done.
+Булавка справа оставляет инструменты над кодом насовсем: выбрал, нарисовал, кликнул мимо фигур — и печатаешь дальше.
 Панели и клавиши — как в [Excalidraw](https://excalidraw.com).
 
 ![Режим рисования](docs/screenshot-diagram.png)

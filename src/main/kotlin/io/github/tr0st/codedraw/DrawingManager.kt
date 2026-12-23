@@ -17,6 +17,9 @@ import com.intellij.openapi.editor.event.EditorFactoryListener
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileDocumentManagerListener
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.util.Key
@@ -62,6 +65,11 @@ class DrawingManager(private val project: Project, scope: CoroutineScope) : Disp
                     later { models.values.toList().forEach { it.reloadIfChanged() } }
                 }
             }
+        })
+        // An editor is created before it gets a place where the tools can be shown.
+        project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
+            override fun fileOpened(source: FileEditorManager, file: VirtualFile) = updatePanels()
+            override fun selectionChanged(event: FileEditorManagerEvent) = updatePanels()
         })
         if (!ApplicationManager.getApplication().isUnitTestMode) scope.launch(Dispatchers.IO) { watch() }
     }
@@ -172,6 +180,9 @@ class DrawingManager(private val project: Project, scope: CoroutineScope) : Disp
         private const val WATCH_PERIOD_MS = 1000L
         val OVERLAY = Key.create<DrawOverlay>("codedraw.overlay")
         fun getInstance(project: Project): DrawingManager = project.service()
+
+        /** In all editors, since settings of the panels are common. */
+        fun updatePanels() = EditorFactory.getInstance().allEditors.forEach { it.getUserData(OVERLAY)?.updatePanels() }
     }
 }
 
@@ -191,7 +202,7 @@ class DrawEditorListener : EditorFactoryListener {
 /** Picks up editors that were open before the plugin was installed. */
 class DrawStartupActivity : ProjectActivity {
     override suspend fun execute(project: Project) = withContext(Dispatchers.EDT) {
-        EditorFactory.getInstance().allEditors.filter { it.project == project }.forEach { DrawingManager.getInstance(project).attach(it) }
+        EditorFactory.getInstance().allEditors.filter { it.project == project }.forEach { DrawingManager.getInstance(project).attach(it)?.updatePanels() }
     }
 }
 

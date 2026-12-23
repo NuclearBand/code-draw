@@ -37,12 +37,7 @@ class ToggleDrawModeAction : DumbAwareToggleAction() {
 
     override fun setSelected(e: AnActionEvent, state: Boolean) {
         val overlay = overlay(e) ?: return
-        val error = overlay.model.error
-        when {
-            !state -> overlay.setTool(null)
-            error != null -> notifyError(overlay.project, "Cannot read ${overlay.model.drawFileName}, drawing is off so as not to overwrite it: $error")
-            else -> overlay.setTool(Tool.SELECT)
-        }
+        if (state) overlay.draw(Tool.SELECT) else overlay.setTool(null)
     }
 }
 
@@ -134,7 +129,13 @@ class DrawCommands(private val overlay: DrawOverlay) {
     fun toggleKeepTool() {
         val settings = DrawSettings.getInstance()
         settings.keepTool = !settings.keepTool
-        overlay.updatePanels()
+        DrawingManager.updatePanels()
+    }
+
+    fun togglePin() {
+        val settings = DrawSettings.getInstance()
+        settings.isPinned = !settings.isPinned
+        DrawingManager.updatePanels()
     }
 
     fun showMenu(point: Point) {
