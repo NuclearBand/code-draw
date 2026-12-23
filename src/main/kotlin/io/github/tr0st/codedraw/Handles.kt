@@ -5,6 +5,7 @@ import io.github.tr0st.codedraw.core.FigureType
 import io.github.tr0st.codedraw.core.Offset
 import io.github.tr0st.codedraw.core.Placed
 import java.awt.geom.Point2D
+import java.awt.geom.Rectangle2D
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -13,48 +14,85 @@ import kotlin.math.hypot
 import kotlin.math.round
 import kotlin.math.sin
 
-/** Points by which a selected figure is changed. */
-sealed class Handle(val point: Point2D.Double) {
+/** Points by which a selected figure is changed. [origin] is the point of the figure that follows the mouse. */
+sealed class Handle(val point: Point2D.Double, val origin: Point2D.Double = point) {
     class Start(point: Point2D.Double) : Handle(point)
     class End(point: Point2D.Double) : Handle(point)
     class Middle(point: Point2D.Double) : Handle(point)
     class Tail(point: Point2D.Double) : Handle(point)
 
     /** [hx] and [hy] are 0, 0.5 or 1: the place on the border from the top left corner. */
-    class Side(point: Point2D.Double, val hx: Double, val hy: Double) : Handle(point)
+    class Side(point: Point2D.Double, origin: Point2D.Double, val hx: Double, val hy: Double) : Handle(point, origin)
 }
 
 /** Changes of placed figures, in pixels. */
 class FigureEditor(private val painter: FigurePainter) {
     fun handles(p: Placed): List<Handle> {
         if (p.type.isLinear) return listOf(Handle.Start(p.a), Handle.Middle(painter.middle(p)), Handle.End(p.b ?: p.a))
-        val b = painter.box(p)
-        val places = listOf(0.0, 0.5, 1.0)
-        return places.flatMap { hx -> places.map { hy -> hx to hy } }
-            .filter { (hx, hy) -> if (p.type == FigureType.TEXT) hx != 0.5 && hy != 0.5 else hx != 0.5 || hy != 0.5 }
-            .map { (hx, hy) -> Handle.Side(painter.turned(p, Point2D.Double(b.x + b.width * hx, b.y + b.height * hy)), hx, hy) } +
-            if (p.type == FigureType.BUBBLE) listOf(Handle.Tail(painter.turned(p, painter.tail(p)))) else emptyList()
+        val corners = corners(painter.box(p)).map { Handle.Side(painter.turned(p, it.point), painter.turned(p, it.origin), it.hx, it.hy) }
+        return if (p.type == FigureType.BUBBLE) corners + Handle.Tail(painter.turned(p, painter.tail(p))) else corners
     }
 
-    /** The point by which the figures are turned: above them or, if there is no room, below. */
-    fun rotationHandle(figures: List<Placed>): Point2D.Double {
+    /** Handles at the corners of the frame around the area. */
+    fun corners(area: Rectangle2D): List<Handle.Side> = listOf(0.0, 1.0).flatMap { hx ->
+        listOf(0.0, 1.0).map { hy ->
+            val origin = Point2D.Double(area.x + area.width * hx, area.y + area.height * hy)
+            Handle.Side(Point2D.Double(origin.x + (hx * 2 - 1) * FRAME, origin.y + (hy * 2 - 1) * FRAME), origin, hx, hy)
+        }
+    }
+
+    /** A handle or a side of the frame under the point. */
+    fun handleAt(p: Placed, point: Point2D.Double): Handle? = nearest(handles(p), point) ?: sideAt(p, point)
+
+    fun <T : Handle> nearest(handles: List<T>, point: Point2D): T? {
+        fun distance(handle: Handle) = minOf(handle.point.distance(point), handle.origin.distance(point))
+        return handles.minByOrNull(::distance)?.takeIf { distance(it) <= REACH }
+    }
+
+    private fun sideAt(p: Placed, point: Point2D.Double): Handle? {
+        if (p.type.isLinear || p.type == FigureType.TEXT) return null
+        val inside = painter.unturned(p, point)
+        val b = painter.box(p)
+        fun isNear(value: Double, side: Double) = abs(value - side) <= FRAME + 0.5
+        val (hx, hy) = when {
+            inside.y in b.y..b.maxY && isNear(inside.x, b.x - FRAME) -> 0.0 to 0.5
+            inside.y in b.y..b.maxY && isNear(inside.x, b.maxX + FRAME) -> 1.0 to 0.5
+            inside.x in b.x..b.maxX && isNear(inside.y, b.y - FRAME) -> 0.5 to 0.0
+            inside.x in b.x..b.maxX && isNear(inside.y, b.maxY + FRAME) -> 0.5 to 1.0
+            else -> return null
+        }
+        val origin = Point2D.Double(if (hx == 0.5) inside.x else b.x + b.width * hx, if (hy == 0.5) inside.y else b.y + b.height * hy)
+        return Handle.Side(point, painter.turned(p, origin), hx, hy)
+    }
+
+    /** The point by which the figures are turned: above them or, if there is no room, below. A single line is turned by its ends. */
+    fun rotationHandle(figures: List<Placed>): Point2D.Double? {
         val single = figures.singleOrNull()
-        val places = if (single?.type?.isLinear == true) {
-            val pivot = painter.pivot(figures)
-            val b = single.b ?: single.a
-            val length = maxOf(1.0, single.a.distance(b))
-            val nx = (b.y - single.a.y) / length * ROTATION_GAP
-            val ny = (single.a.x - b.x) / length * ROTATION_GAP
-            val sides = listOf(Point2D.Double(pivot.x + nx, pivot.y + ny), Point2D.Double(pivot.x - nx, pivot.y - ny))
-            // Away from the bend and from the tip of a brace.
-            sides.sortedByDescending { it.distance(painter.middle(single)) }
-        } else {
-            val area = if (single != null) painter.box(single) else figures.map(painter::bounds).reduce { a, b -> a.createUnion(b) }
-            listOf(area.y - ROTATION_GAP, area.maxY + ROTATION_GAP).map { y ->
-                Point2D.Double(area.centerX, y).let { if (single != null) painter.turned(single, it) else it }
-            }
+        if (figures.isEmpty() || single?.type?.isLinear == true) return null
+        val area = if (single != null) painter.box(single) else area(figures)
+        val places = listOf(area.y - ROTATION_GAP, area.maxY + ROTATION_GAP).map { y ->
+            Point2D.Double(area.centerX, y).let { if (single != null) painter.turned(single, it) else it }
         }
         return places.firstOrNull { it.x > 4 && it.y > 4 } ?: places.first()
+    }
+
+    fun area(figures: List<Placed>): Rectangle2D = figures.map(painter::bounds).reduce { a, b -> a.createUnion(b) }
+
+    /** Pulls a corner of the [area] with the figures, keeping its proportions. */
+    fun scale(figures: List<Placed>, area: Rectangle2D, handle: Handle.Side, to: Point2D): List<Placed> {
+        val fixed = Point2D.Double(if (handle.hx == 0.0) area.maxX else area.x, if (handle.hy == 0.0) area.maxY else area.y)
+        val factor = maxOf(abs(to.x - fixed.x) / maxOf(1.0, area.width), abs(to.y - fixed.y) / maxOf(1.0, area.height), 0.05)
+        return figures.map { painter.scale(it, fixed, factor) }
+    }
+
+    /** Makes a box higher if its text does not fit. */
+    fun fit(p: Placed, isEdited: Boolean = false): Placed {
+        if (!p.type.isBox || p.figure.angle != 0.0) return p
+        val box = painter.box(p)
+        val height = painter.neededHeight(p, isEdited)
+        if (height <= box.height + 0.01) return p
+        val grown = p.copy(a = Point2D.Double(box.x, box.y), b = Point2D.Double(box.maxX, box.y + height))
+        return if (p.figure.tail == null) grown else withTail(grown, painter.tail(p))
     }
 
     /** Degrees to turn by when the mouse goes from one point to another. [step] is for the angle of a single figure if it has one. */
@@ -156,7 +194,10 @@ class FigureEditor(private val painter: FigurePainter) {
         return Point2D.Double(from.x + cos(angle) * length, from.y + sin(angle) * length)
     }
 
-    private companion object {
-        const val ROTATION_GAP = 22.0
+    companion object {
+        /** How far from the figure its frame is. */
+        const val FRAME = 4.0
+        const val REACH = 7.0
+        private const val ROTATION_GAP = 22.0
     }
 }

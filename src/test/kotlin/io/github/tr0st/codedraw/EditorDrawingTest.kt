@@ -1,25 +1,37 @@
 package io.github.tr0st.codedraw
 
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.KeyboardShortcut
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.TextEditor
-import com.intellij.openapi.command.WriteCommandAction
-import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.testFramework.TestActionEvent
+import com.intellij.util.ui.UIUtil
+import io.github.tr0st.codedraw.core.FigureType
+import io.github.tr0st.codedraw.core.Placed
+import java.awt.Component
+import java.awt.datatransfer.StringSelection
+import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
 import java.awt.image.BufferedImage
-import com.intellij.openapi.actionSystem.impl.SimpleDataContext
-import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.ide.CopyPasteManager
-import io.github.tr0st.codedraw.core.FigureType
-import io.github.tr0st.codedraw.core.Placed
-import java.awt.datatransfer.StringSelection
+import javax.swing.JLabel
+import javax.swing.JLayeredPane
+import javax.swing.JTextArea
+import javax.swing.KeyStroke
+import javax.swing.text.DefaultEditorKit
 
 /** Works with files on disk, since drawings are not shown for files that have no place for a `.draw` file. */
 class EditorDrawingTest : HeavyPlatformTestCase() {
@@ -341,7 +353,7 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         val tip = EditorGeometry(editor).painter.middle(placed().single())
         assertTrue(tip.x > 305)
         drag(Tool.SELECT, tip.x.toInt() to 70, 270 to 90)
-        assertEquals(0.0, EditorGeometry(editor).painter.middle(placed().single()).distance(270.0, 90.0), 0.01)
+        assertEquals(0.0, EditorGeometry(editor).painter.middle(placed().single()).distance(270.0, 90.0), 1.0)
     }
 
     fun `test tail of a bubble stays when the bubble is resized`() {
@@ -352,11 +364,13 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         fun tail() = EditorGeometry(editor).painter.tail(placed().single())
         val start = tail()
         drag(Tool.SELECT, start.x.toInt() to start.y.toInt(), 60 to 100)
-        assertEquals(0.0, tail().distance(60.0, 100.0), 0.01)
+        // The handle was caught within a pixel from its point.
+        val end = tail()
+        assertEquals(0.0, end.distance(60.0, 100.0), 1.5)
         val b = bounds()
         drag(Tool.SELECT, b.maxX.toInt() to 0, b.maxX.toInt() + 50 to 0)
         assertEquals(b.maxX + 50, bounds().maxX, 1.0)
-        assertEquals(0.0, tail().distance(60.0, 100.0), 0.01)
+        assertEquals(0.0, tail().distance(end), 0.01)
     }
 
     fun `test pasted link opens the line even if it has moved`() {
@@ -429,11 +443,173 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         assertEquals(before.from.line + 2 to before.to!!.line + 2, after.from.line to after.to!!.line)
     }
 
+    /** The invisible component that takes the keys while a text is being typed. */
+    private fun typedText() = overlay.components.filterIsInstance<JTextArea>().single()
+
+    fun `test text is typed in its place`() {
+        drag(Tool.TEXT, 200 to 50)
+        assertTrue(overlay.isTyping)
+        assertTrue(overlay.model.figures.isEmpty())
+        typedText().replaceSelection("one\ntwo")
+        overlay.changeLabel { it.copy(size = 1.0) }
+        overlay.paint(BufferedImage(2000, 1000, BufferedImage.TYPE_INT_RGB).createGraphics())
+        overlay.finishTyping()
+        assertFalse(overlay.isTyping)
+        assertEquals("one\ntwo" to 1.0, overlay.selected.single().label!!.let { it.text to it.size })
+        assertEquals(Tool.SELECT, overlay.tool)
+        assertEquals(200.0, bounds().x, 0.5)
+
+        overlay.editSelectedLabel()
+        assertEquals("one\ntwo", typedText().selectedText)
+        typedText().replaceSelection(" ")
+        overlay.finishTyping()
+        assertTrue(overlay.model.figures.isEmpty())
+        UndoManager.getInstance(project).undo(textEditor)
+        assertEquals("one\ntwo", overlay.model.figures.single().data.label!!.text)
+    }
+
+    fun `test click beside the text finishes it and an unchanged one leaves nothing to undo`() {
+        drag(Tool.RECT, 100 to 20, 300 to 100)
+        assertFalse(overlay.isTyping)
+        overlay.editSelectedLabel()
+        typedText().replaceSelection("a")
+        mouse(MouseEvent.MOUSE_PRESSED, 500, 300)
+        mouse(MouseEvent.MOUSE_RELEASED, 500, 300)
+        assertFalse(overlay.isTyping)
+        val saved = overlay.model.figures.single()
+        assertEquals("a", saved.data.label!!.text)
+        overlay.select(listOf(saved.id))
+        overlay.editSelectedLabel()
+        overlay.finishTyping()
+        assertSame(saved, overlay.model.figures.single())
+    }
+
+    fun `test box grows with its text and the caret goes by shown rows`() {
+        drag(Tool.RECT, 100 to 20, 200 to 40)
+        overlay.editSelectedLabel()
+        typedText().replaceSelection("several words that are wrapped")
+        overlay.finishTyping()
+        val label = overlay.selected.single().label!!
+        assertTrue(bounds().height >= label.size * editor.lineHeight * 3)
+        assertEquals(100.0 to 200.0, Math.round(bounds().x).toDouble() to Math.round(bounds().maxX).toDouble())
+        val places = EditorGeometry(editor).painter.textPlaces(placed().single())!!
+        for (offset in 0..label.text.length) assertEquals(offset, places.caret(offset).let { places.offsetAt(Point2D.Double(it.x, it.y + 1)) })
+    }
+
+    fun `test arrow keys move the caret in the text`() {
+        drag(Tool.TEXT, 200 to 50)
+        val text = typedText()
+        fun press(action: String) = text.actionMap[action].actionPerformed(ActionEvent(text, ActionEvent.ACTION_PERFORMED, null))
+        fun press(code: Int, modifiers: Int = 0) = ActionUtil.getActions(text).single { action ->
+            action.shortcutSet.shortcuts.contains(KeyboardShortcut(KeyStroke.getKeyStroke(code, modifiers), null))
+        }.actionPerformed(TestActionEvent.createTestEvent())
+        text.replaceSelection("one\ntwo")
+        press(DefaultEditorKit.backwardAction)
+        assertEquals(6, text.caretPosition)
+        press(DefaultEditorKit.selectionBackwardAction)
+        assertEquals("w", text.selectedText)
+        press(KeyEvent.VK_HOME)
+        assertEquals(4, text.caretPosition)
+        press(KeyEvent.VK_UP)
+        press(KeyEvent.VK_END, InputEvent.SHIFT_DOWN_MASK)
+        assertEquals("one", text.selectedText)
+    }
+
+    fun `test text being typed is kept when the file is closed`() {
+        drag(Tool.TEXT, 200 to 50)
+        typedText().replaceSelection("kept")
+        close()
+        open()
+        assertEquals("kept", overlay.model.figures.single().data.label!!.text)
+    }
+
+    fun `test escape goes from the tool to the selection and never to the code`() {
+        drag(Tool.ELLIPSE, 100 to 40, 200 to 80)
+        overlay.setTool(Tool.RECT)
+        overlay.escape()
+        assertEquals(Tool.SELECT, overlay.tool)
+        overlay.selectAll()
+        overlay.escape()
+        assertTrue(overlay.selected.isEmpty())
+        overlay.escape()
+        assertEquals(Tool.SELECT, overlay.tool)
+    }
+
+    fun `test line is drawn by two clicks`() {
+        overlay.setTool(Tool.LINE)
+        mouse(MouseEvent.MOUSE_PRESSED, 100, 50)
+        mouse(MouseEvent.MOUSE_RELEASED, 100, 50)
+        overlay.dispatchEvent(MouseEvent(overlay, MouseEvent.MOUSE_MOVED, 0, 0, 200, 70, 0, false))
+        assertTrue(overlay.model.figures.isEmpty())
+        mouse(MouseEvent.MOUSE_PRESSED, 300, 90)
+        mouse(MouseEvent.MOUSE_RELEASED, 300, 90)
+        assertBounds(100, 50, 300, 90)
+    }
+
+    fun `test several figures are resized by the corner of their frame`() {
+        drag(Tool.ELLIPSE, 100 to 40, 140 to 60)
+        drag(Tool.LINE, 160 to 60, 200 to 80)
+        overlay.selectAll()
+        drag(Tool.SELECT, 200 to 80, 300 to 120)
+        assertBounds(100, 40, 180, 80)
+        assertBounds(220, 80, 300, 120, 1)
+    }
+
+    fun `test figures are flipped and moved by one layer`() {
+        drag(Tool.ELLIPSE, 100 to 40, 140 to 60)
+        drag(Tool.LINE, 160 to 60, 200 to 80)
+        drag(Tool.DIAMOND, 400 to 40, 440 to 60)
+        val ids = overlay.model.figures.map { it.id }
+        overlay.select(ids.take(2))
+        overlay.flipSelected(true)
+        assertBounds(160, 40, 200, 60)
+        assertEquals(listOf(140, 60, 100, 80), placed()[1].let { listOf(it.a.x, it.a.y, it.b!!.x, it.b!!.y) }.map { Math.round(it).toInt() })
+        overlay.select(ids.take(1))
+        overlay.shiftSelected(true)
+        assertEquals(listOf(ids[1], ids[0], ids[2]), overlay.model.figures.map { it.id })
+        overlay.reorderSelected(true)
+        assertEquals(listOf(ids[1], ids[2], ids[0]), overlay.model.figures.map { it.id })
+    }
+
+    fun `test opacity is one step to undo`() {
+        drag(Tool.ELLIPSE, 100 to 40, 140 to 60)
+        for (value in listOf(80, 50, 30)) overlay.previewStyle { it.copy(opacity = value) }
+        assertEquals(100, overlay.selected.single().style.opacity)
+        overlay.changeStyle { it.copy(opacity = 30) }
+        assertEquals(30, overlay.selected.single().style.opacity)
+        UndoManager.getInstance(project).undo(textEditor)
+        assertEquals(100, overlay.model.figures.single().data.style.opacity)
+        overlay.changeStyle { it.copy(opacity = 100) }
+    }
+
+    fun `test panels show properties of what is selected`() {
+        drag(Tool.ARROW, 100 to 40, 200 to 60)
+        val pane = editor.scrollPane.parent as JLayeredPane
+        pane.setSize(900, 700)
+        overlay.updatePanels()
+        fun captions(): List<String> = UIUtil.findComponentsOfType(pane, JLabel::class.java).filter { it.isShown() }.map { it.text }
+        assertTrue("${captions()}", captions().containsAll(listOf("Stroke", "Arrowheads", "Layers")))
+        assertFalse("Background" in captions())
+        overlay.setTool(Tool.RECT)
+        assertTrue("Background" in captions())
+        assertFalse("Layers" in captions())
+        overlay.setTool(Tool.SELECT)
+        assertFalse("Stroke" in captions())
+        val count = pane.componentCount
+        overlay.setTool(null)
+        assertEquals(count - 1, pane.componentCount)
+    }
+
+    private fun Component.isShown(): Boolean = isVisible && (parent?.isShown() ?: true)
+
     fun `test keys of the drawing mode do not reach the code`() {
         overlay.setTool(Tool.SELECT)
         val context = SimpleDataContext.getSimpleContext(DrawOverlay.KEY, overlay)
         val actions = listOf("EditorBackSpace", "EditorDelete", "EditorDeleteLine", "EditorEnter").map { ActionManager.getInstance().getAction(it) }
         assertEquals(actions, DrawActionPromoter().suppress(actions, context))
+        drag(Tool.TEXT, 200 to 50)
+        assertNull(DrawActionPromoter().suppress(actions, context))
+        overlay.finishTyping()
         overlay.setTool(null)
         assertNull(DrawActionPromoter().suppress(actions, context))
     }

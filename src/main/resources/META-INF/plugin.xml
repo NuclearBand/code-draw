@@ -22,11 +22,21 @@
       <li>Links to a line of any file, in texts and on shapes. They find the line even after it has moved</li>
       <li>Dashed and hand-drawn strokes, hachure fills, opacity, any font and size</li>
     </ul>
-    <p>Press <kbd>Alt+Shift+D</kbd> or choose <b>Tools | Draw over Code</b> to start drawing, <kbd>Esc</kbd> to finish.</p>
+    <p>Press <kbd>Alt+Shift+D</kbd> or choose <b>Tools | Draw over Code</b> to start and to finish drawing.
+      The panels and the keys are those of Excalidraw.</p>
     <p>The code itself is not changed. Drawings of <code>Foo.cs</code> are kept next to it in <code>Foo.cs.draw</code>, readable JSON
       with one figure per line.</p>
   ]]></description>
   <change-notes><![CDATA[
+    <p>0.4.0</p>
+    <ul>
+      <li>The drawing mode looks and works like Excalidraw: tools above the code, properties of figures at the side,
+        zoom, undo and a table of keys at the bottom</li>
+      <li>Texts are typed right in their place, and a box grows with its text</li>
+      <li>Lines by two clicks, the hand tool and Space to scroll, resizing of several figures, flipping, copying of styles,
+        moving by one layer, a palette with shades and an opacity slider</li>
+      <li>Esc does not finish drawing any more, press Done or Alt+Shift+D</li>
+    </ul>
     <p>0.3.1</p>
     <ul>
       <li>The plugin is installed and updated from GitHub and has a new id. Uninstall the previous Code Draw before installing this one,

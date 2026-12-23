@@ -42,7 +42,32 @@ class FigurePainter(
 ) {
     /** A part of a row, either the whole of a link in it or a text without links. */
     private class Piece(val text: String, val area: Rectangle2D.Double, val baseline: Double, val link: Link?)
-    private class Text(val font: Font, val pieces: List<Piece>, val bounds: Rectangle2D.Double)
+    private class Text(val font: Font, val pieces: List<Piece>, val bounds: Rectangle2D.Double, val rows: List<Row>)
+
+    /** A row of a text as it is shown: its symbols are those of the whole text from [start]. */
+    internal class Row(val start: Int, val text: String, val x: Double, val top: Double)
+
+    /** Places of the symbols of a text that is being edited, before the figure is turned. */
+    class TextPlaces internal constructor(private val font: Font, internal val rows: List<Row>, val bounds: Rectangle2D.Double, val rowHeight: Double) {
+        private fun width(row: Row, length: Int) = font.getStringBounds(row.text.substring(0, length), CONTEXT).width
+        private fun rowOf(offset: Int) = rows.indexOfLast { it.start <= offset }.coerceAtLeast(0)
+
+        /** The top of the caret before the symbol. */
+        fun caret(offset: Int): Point2D.Double = rows[rowOf(offset)].let {
+            Point2D.Double(it.x + width(it, (offset - it.start).coerceIn(0, it.text.length)), it.top)
+        }
+
+        fun offsetAt(point: Point2D): Int {
+            val row = rows.lastOrNull { it.top <= point.y } ?: rows.first()
+            return row.start + (0..row.text.length).minBy { abs(row.x + width(row, it) - point.x) }
+        }
+
+        fun selection(from: Int, to: Int): List<Rectangle2D.Double> = rows.mapNotNull { row ->
+            val start = maxOf(from, row.start) - row.start
+            val end = minOf(to, row.start + row.text.length) - row.start
+            if (start >= end) null else (row.x + width(row, start)).let { Rectangle2D.Double(it, row.top, row.x + width(row, end) - it, rowHeight) }
+        }
+    }
 
     /** Moves attached ends of arrows to the borders of their figures. */
     fun connect(all: List<Placed>): List<Placed> {
@@ -109,7 +134,8 @@ class FigurePainter(
         return turned(p, area).bounds2D
     }
 
-    fun paint(target: Graphics2D, p: Placed) {
+    /** A text [isEdited] is shown with the addresses of its links. */
+    fun paint(target: Graphics2D, p: Placed, isEdited: Boolean = false) {
         val g = target.create() as Graphics2D
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
@@ -118,7 +144,7 @@ class FigurePainter(
             g.transform(turn(p))
             val style = p.figure.style
             if (style.opacity < 100) g.composite = AlphaComposite.SrcOver.derive(style.opacity.coerceIn(0, 100) / 100f)
-            val text = layout(p)
+            val text = layout(p, isEdited)
             val shape = shape(p)
             if (style.fill != null && !p.type.isLinear) paintFill(g, shape, style)
             if (p.type != FigureType.TEXT) {
@@ -141,7 +167,8 @@ class FigurePainter(
 
     // Turning
 
-    private fun turn(p: Placed): AffineTransform {
+    /** What turns the figure from the position its [box] is given for. */
+    fun turn(p: Placed): AffineTransform {
         if (p.type.isLinear || p.figure.angle == 0.0) return AffineTransform()
         val box = box(p)
         return AffineTransform.getRotateInstance(Math.toRadians(p.figure.angle), box.centerX, box.centerY)
@@ -179,6 +206,32 @@ class FigurePainter(
         val center = box(p).let { Point2D.Double(it.centerX, it.centerY) }
         val angle = ((p.figure.angle + degrees) % 360 + 360) % 360
         return turned(center).let { p.copy(figure = p.figure.copy(angle = angle)).move(it.x - center.x, it.y - center.y) }
+    }
+
+    /** Mirrors the figure from left to right or upside down, except for its text. */
+    fun flip(p: Placed, pivot: Point2D, isHorizontal: Boolean): Placed {
+        fun mirrored(point: Point2D) =
+            if (isHorizontal) Point2D.Double(2 * pivot.x - point.x, point.y) else Point2D.Double(point.x, 2 * pivot.y - point.y)
+        // Zero is added to get rid of the negative one.
+        fun mirrored(offset: Offset) = if (isHorizontal) Offset(-offset.dx + 0.0, offset.dy) else Offset(offset.dx, -offset.dy + 0.0)
+        val f = p.figure
+        val angle = (360 - f.angle) % 360
+        if (p.type == FigureType.TEXT) {
+            val center = box(p).let { Point2D.Double(it.centerX, it.centerY) }
+            return mirrored(center).let { p.copy(figure = f.copy(angle = angle)).move(it.x - center.x, it.y - center.y) }
+        }
+        val figure = f.copy(bend = f.bend?.let(::mirrored), tail = f.tail?.let(::mirrored), points = f.points.map(::mirrored), angle = angle)
+        return p.copy(figure = figure, a = mirrored(p.a), b = p.b?.let(::mirrored))
+    }
+
+    /** Changes the size of the figure together with its text, so that the [fixed] point stays. */
+    fun scale(p: Placed, fixed: Point2D, factor: Double): Placed {
+        fun scaled(point: Point2D) = Point2D.Double(fixed.x + (point.x - fixed.x) * factor, fixed.y + (point.y - fixed.y) * factor)
+        fun scaled(offset: Offset) = Offset(offset.dx * factor, offset.dy * factor)
+        val f = p.figure
+        val label = f.label?.let { it.copy(size = maxOf(0.1, Math.round(it.size * factor * 100) / 100.0)) }
+        val figure = f.copy(bend = f.bend?.let(::scaled), tail = f.tail?.let(::scaled), points = f.points.map(::scaled), label = label)
+        return p.copy(figure = figure, a = scaled(p.a), b = p.b?.let(::scaled))
     }
 
     /** The figure under the point: first the one whose line or fill is hit, then the smallest one around the point. */
@@ -224,21 +277,37 @@ class FigurePainter(
         return sample.deriveFont((100 * label.size * lineHeight / height).toFloat())
     }
 
-    private fun layout(p: Placed): Text? {
+    /** Null if the figure has no label. An empty one still has a place for the caret. */
+    fun textPlaces(p: Placed): TextPlaces? =
+        layout(p, true)?.let { TextPlaces(it.font, it.rows, it.bounds, p.figure.label!!.size * lineHeight) }
+
+    /** The height a box must have for its text to fit. */
+    fun neededHeight(p: Placed, isEdited: Boolean): Double = (layout(p, isEdited)?.bounds?.height ?: 0.0) / when (p.type) {
+        FigureType.ELLIPSE -> 1 - ELLIPSE_INSET * 2
+        FigureType.DIAMOND -> 0.5
+        else -> 1.0
+    }
+
+    private fun layout(p: Placed, isEdited: Boolean = false): Text? {
         val label = p.figure.label ?: return null
-        if (label.text.isEmpty()) return null
+        if (label.text.isEmpty() && !isEdited) return null
         val font = labelFont(label)
         fun width(text: String) = font.getStringBounds(text, CONTEXT).width
         val rowHeight = label.size * lineHeight
         val box = rect(p.a, p.b ?: p.a)
         val inner = when (p.type) {
             FigureType.RECT, FigureType.BUBBLE -> inset(box, charWidth / 2, 0.0)
-            FigureType.ELLIPSE -> inset(box, box.width * 0.146, box.height * 0.146)
+            FigureType.ELLIPSE -> inset(box, box.width * ELLIPSE_INSET, box.height * ELLIPSE_INSET)
             FigureType.DIAMOND -> inset(box, box.width / 4, box.height / 4)
             else -> null
         }
-        val rows = label.text.lines().map(Link::read).flatMap { line ->
+        val starts = ArrayList<Int>()
+        var lineStart = 0
+        val rows = label.text.lines().flatMap { source ->
+            val line = if (isEdited) LinkedText(source, emptyList()) else Link.read(source)
             val ranges = if (inner == null) listOf(line.text.indices) else wrap(line.text, inner.width, ::width)
+            ranges.mapTo(starts) { lineStart + it.first }
+            lineStart += source.length + 1
             ranges.map { line to it }
         }
         val widths = rows.map { (line, range) -> width(line.text.substring(range)) }
@@ -257,6 +326,7 @@ class FigurePainter(
         }
         val ascent = font.getLineMetrics("Ag", CONTEXT).ascent
         var left = Double.MAX_VALUE
+        val places = ArrayList<Row>()
         val pieces = rows.flatMapIndexed { i, (line, range) ->
             val x = when (label.align) {
                 Align.LEFT -> area.x
@@ -265,13 +335,14 @@ class FigurePainter(
             }
             left = minOf(left, x)
             val y = top + i * rowHeight
+            places.add(Row(starts[i], line.text.substring(range), x, y))
             split(line, range).map { (part, link) ->
                 val start = x + width(line.text.substring(range.first, part.first))
                 val text = line.text.substring(part)
                 Piece(text, Rectangle2D.Double(start, y, width(text), rowHeight), y + ascent, link)
             }
         }
-        return Text(font, pieces, Rectangle2D.Double(left, top, textWidth, textHeight))
+        return Text(font, pieces, Rectangle2D.Double(left, top, textWidth, textHeight), places)
     }
 
     /** Parts of the range of the line, which are links and texts between them. */
@@ -289,7 +360,7 @@ class FigurePainter(
         return parts
     }
 
-    /** Ranges of the rows into which the line is broken at spaces. */
+    /** Ranges of the rows into which the line is broken at spaces. A word wider than a row is broken, too. */
     private fun wrap(line: String, width: Double, measure: (String) -> Double): List<IntRange> {
         val rows = ArrayList<IntRange>()
         var start = 0
@@ -302,6 +373,13 @@ class FigurePainter(
             } else if (measure(line.substring(start, wordEnd)) > width) {
                 rows.add(start until end)
                 start = word
+            }
+            while (start < wordEnd && measure(line.substring(start, wordEnd)) > width) {
+                var cut = line.offsetByCodePoints(start, 1)
+                while (cut < wordEnd && measure(line.substring(start, line.offsetByCodePoints(cut, 1))) <= width) cut = line.offsetByCodePoints(cut, 1)
+                if (cut >= wordEnd) break
+                rows.add(start until cut)
+                start = cut
             }
             end = wordEnd
             word = wordEnd + 1
@@ -566,6 +644,8 @@ class FigurePainter(
     }
 
     companion object {
+        /** How far from its box the text of an ellipse is, as a part of the size. */
+        private const val ELLIPSE_INSET = 0.146
         private const val HIT_WIDTH = 8f
         private const val ROUGHNESS = 0.06
         private const val GAP = 0.2

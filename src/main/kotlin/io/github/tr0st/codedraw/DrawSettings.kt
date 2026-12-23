@@ -61,6 +61,15 @@ class DrawSettings : PersistentStateComponent<DrawSettings.Values> {
         )
     }
 
+    fun labelFor(type: FigureType): Label = label.let {
+        when {
+            type == FigureType.TEXT -> it.copy(align = Align.LEFT, valign = VAlign.TOP)
+            type == FigureType.BRACE -> it.copy(size = minOf(it.size, 1.0), align = Align.LEFT)
+            type.isLinear -> it.copy(size = minOf(it.size, 1.0))
+            else -> it
+        }
+    }
+
     private fun template(): Figure = template ?: (read() ?: default()).also { template = it }
 
     private fun read(): Figure? = values.template.takeIf { it.isNotEmpty() }?.let {

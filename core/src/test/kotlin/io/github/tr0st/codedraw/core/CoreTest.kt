@@ -164,6 +164,21 @@ class CoreTest {
         assertEquals(Link("b.cs", 1), painter.linkAt(box, Point2D.Double(-10.0, 34.0)))
     }
 
+    @Test fun `long words are broken to stay in the box`() {
+        val painter = FigurePainter(20.0, 10.0)
+        val text = "is not idempotent, v2"
+        val box = placed(FigureType.RECT, 0.0, 0.0, 80.0, 400.0) { copy(label = Label(text, "Monospaced", 1.0, Color.RED)) }
+        val places = painter.textPlaces(box)!!
+        assertTrue(places.bounds.width <= 70.0)
+        assertTrue(places.rows.size > 3)
+        val shown = places.rows.joinToString("") { it.text }
+        assertEquals(text.replace(" ", ""), shown.replace(" ", ""))
+        assertEquals(places.rows.map { it.text }, places.rows.map { text.substring(it.start, it.start + it.text.length) })
+        // A box narrower than a symbol has a symbol in a row.
+        val narrow = painter.textPlaces(box.copy(b = Point2D.Double(11.0, 400.0)))!!
+        assertEquals(text.count { it != ' ' }, narrow.rows.size)
+    }
+
     @Test fun `label size is in code lines`() {
         for (name in listOf("Dialog", "Serif", "Monospaced")) {
             assertEquals(2.0, painter.measure(Label("Ag", name, 2.0, Color.RED)).dy, 0.0)
