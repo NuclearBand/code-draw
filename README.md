@@ -23,7 +23,7 @@ in the Marketplace tab.
 https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
 ```
 
-The same from the command line, with the IDE closed (`idea` for IntelliJ IDEA):
+Or with one command while the IDE is closed (`idea` for IntelliJ IDEA). It does not save the address, for updates add it as above:
 
 ```bash
 rider installPlugins io.github.tr0st.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml

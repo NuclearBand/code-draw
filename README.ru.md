@@ -21,7 +21,7 @@ Code Draw на вкладке Marketplace.
 https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
 ```
 
-То же из командной строки, при закрытой IDE (`idea` для IntelliJ IDEA):
+Или одной командой при закрытой IDE (`idea` для IntelliJ IDEA). Адрес она не запоминает, для обновлений добавьте его, как описано выше:
 
 ```bash
 rider installPlugins io.github.tr0st.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
