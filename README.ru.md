@@ -12,10 +12,8 @@
 
 ## Установка
 
-Settings → Plugins → Marketplace → [**Code Draw**](https://plugins.jetbrains.com/plugin/37620).
-
-Или прямо с GitHub, тоже с обновлениями: Settings → Plugins → ⚙ → Manage Plugin Repositories, добавить адрес ниже и найти
-Code Draw на вкладке Marketplace.
+Settings → Plugins → ⚙ → Manage Plugin Repositories, добавить адрес ниже, затем найти Code Draw на вкладке Marketplace.
+Обновления приходят оттуда же.
 
 ```
 https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
@@ -24,7 +22,7 @@ https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
 Или одной командой при закрытой IDE (`idea` для IntelliJ IDEA). Адрес она не запоминает, для обновлений добавьте его, как описано выше:
 
 ```bash
-rider installPlugins io.github.tr0st.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
+rider installPlugins nuclearband.rocks.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
 ```
 
 Или скачать `code-draw-<версия>.zip` из [релизов](https://github.com/NuclearBand/code-draw/releases) и выбрать

@@ -1,10 +1,11 @@
-<idea-plugin>
-  <id>io.github.tr0st.codedraw</id>
+<idea-plugin url="https://github.com/NuclearBand/code-draw">
+  <id>nuclearband.rocks.codedraw</id>
   <name>Code Draw</name>
   <vendor url="https://nuclearband.rocks" email="sergey@morozov2.ru">NuclearBand</vendor>
   <description><![CDATA[
     <p>Vector drawings right over your code: circle a condition, put a brace next to a block, point an arrow at a suspicious line.
       They scale with the editor font, move together with the code and are shared through Git.</p>
+    <p><a href="https://github.com/NuclearBand/code-draw">Home page and documentation on GitHub</a></p>
     <h3>What for</h3>
     <ul>
       <li><b>Review.</b> Show what is wrong and where, instead of describing it in words.</li>
@@ -26,6 +27,12 @@
       with one figure per line.</p>
   ]]></description>
   <change-notes><![CDATA[
+    <p>0.3.1</p>
+    <ul>
+      <li>The plugin is installed and updated from GitHub and has a new id. Uninstall the previous Code Draw before installing this one,
+        drawings stay as they are</li>
+    </ul>
+    <p>0.3.0</p>
     <ul>
       <li>Drawings can be turned by the round handle or with Ctrl+Left and Ctrl+Right</li>
       <li>New shapes: a curly brace with a caption and a speech bubble with a movable tail</li>

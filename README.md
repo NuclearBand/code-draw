@@ -14,10 +14,8 @@ Coding agents can draw too and see what you have drawn, see [For agents](#for-ag
 
 ## Install
 
-Settings → Plugins → Marketplace → [**Code Draw**](https://plugins.jetbrains.com/plugin/37620).
-
-Or straight from GitHub, with updates: Settings → Plugins → ⚙ → Manage Plugin Repositories, add the address below and find Code Draw
-in the Marketplace tab.
+Settings → Plugins → ⚙ → Manage Plugin Repositories, add the address below, then find Code Draw in the Marketplace tab.
+Updates come from there too.
 
 ```
 https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
@@ -26,7 +24,7 @@ https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
 Or with one command while the IDE is closed (`idea` for IntelliJ IDEA). It does not save the address, for updates add it as above:
 
 ```bash
-rider installPlugins io.github.tr0st.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
+rider installPlugins nuclearband.rocks.codedraw https://raw.githubusercontent.com/NuclearBand/code-draw/main/updatePlugins.xml
 ```
 
 Or download `code-draw-<version>.zip` from [releases](https://github.com/NuclearBand/code-draw/releases) and choose
