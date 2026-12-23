@@ -3,18 +3,27 @@
   <name>Code Draw</name>
   <vendor url="https://nuclearband.rocks" email="sergey@morozov2.ru">NuclearBand</vendor>
   <description><![CDATA[
-    <p>Vector drawings right over your code: circle a condition, point an arrow at a suspicious line, leave a big note nearby.</p>
+    <p>Vector drawings right over your code: circle a condition, put a brace next to a block, point an arrow at a suspicious line.
+      They scale with the editor font, move together with the code and are shared through Git.</p>
+    <h3>What for</h3>
     <ul>
-      <li>Rectangles, diamonds, ellipses, arrows, lines, curly braces, speech bubbles, freehand curves and texts, all of which can be turned</li>
-      <li>Links to lines of other files, in texts and on any shape</li>
-      <li>Drawings are tied to symbols: they scale with the editor font and move together with the code</li>
-      <li>Arrows stick to shapes and follow them</li>
+      <li><b>Review.</b> Show what is wrong and where, instead of describing it in words.</li>
+      <li><b>Explain.</b> Draw a diagram next to the algorithm it is about.</li>
+      <li><b>Navigate.</b> Make a map of a feature: a click on a box opens the code behind it.</li>
+      <li><b>Work with coding agents.</b> They can draw for you and see what you have drawn, with an optional
+        <a href="https://github.com/NuclearBand/code-draw#for-agents">command line tool and skill</a>.</li>
+    </ul>
+    <h3>What is inside</h3>
+    <ul>
+      <li>Rectangles, ellipses, diamonds, lines, curly braces with captions, speech bubbles, freehand curves and texts</li>
+      <li>Arrows that stick to shapes and follow them</li>
+      <li>Moving, resizing and turning, one by one or together, with undo shared with the code</li>
+      <li>Links to a line of any file, in texts and on shapes. They find the line even after it has moved</li>
       <li>Dashed and hand-drawn strokes, hachure fills, opacity, any font and size</li>
-      <li>Drawings of <code>Foo.cs</code> are kept next to it in <code>Foo.cs.draw</code>, readable JSON that can be shared through Git</li>
-      <li>Coding agents can draw too, with an optional
-        <a href="https://github.com/NuclearBand/code-draw#for-agents">command line tool and skill</a></li>
     </ul>
     <p>Press <kbd>Alt+Shift+D</kbd> or choose <b>Tools | Draw over Code</b> to start drawing, <kbd>Esc</kbd> to finish.</p>
+    <p>The code itself is not changed. Drawings of <code>Foo.cs</code> are kept next to it in <code>Foo.cs.draw</code>, readable JSON
+      with one figure per line.</p>
   ]]></description>
   <change-notes><![CDATA[
     <ul>

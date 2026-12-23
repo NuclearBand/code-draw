@@ -4,7 +4,7 @@ Vector drawings right over your code, in Rider and other JetBrains IDEs (2026.2+
 
 ![Drawings over code](docs/screenshot.png)
 
-Circle a condition, point an arrow at a suspicious line, leave a note two lines high. Drawings are tied to symbols:
+Circle a condition, put a brace next to a block, point an arrow at a suspicious line. Drawings are tied to symbols:
 they scale with the editor font, move together with the code and are kept next to it, `Foo.cs` → `Foo.cs.draw`.
 Coding agents can draw too and see what you have drawn, see [For agents](#for-agents).
 
@@ -41,6 +41,8 @@ Settings → Plugins → Marketplace → [**Code Draw**](https://plugins.jetbrai
 - `Q` keeps the tool after drawing. `Esc` clears the selection, then leaves the mode. `Ctrl+Z` is shared with the code.
 
 ### Links
+
+![A map of a feature: every box opens its code](docs/screenshot-links.png)
 
 A click on a link opens the file at the line. In the drawing mode use `Ctrl+Click`.
 
