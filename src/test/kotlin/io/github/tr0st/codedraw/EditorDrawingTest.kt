@@ -21,6 +21,7 @@ import com.intellij.util.ui.UIUtil
 import io.github.tr0st.codedraw.core.FigureType
 import io.github.tr0st.codedraw.core.Placed
 import java.awt.Component
+import java.awt.Container
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
@@ -41,6 +42,7 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
     private lateinit var textEditor: TextEditor
     private lateinit var overlay: DrawOverlay
     private val editor get() = overlay.editor
+    private val eyeTitle = "Show or hide drawings in this editor"
 
     override fun setUp() {
         super.setUp()
@@ -411,6 +413,13 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         overlay.setTool(null)
         assertTrue(overlay.contains(inside.first, inside.second))
         assertFalse(overlay.contains(10, 10))
+        overlay.toggleDrawings()
+        assertFalse(overlay.contains(inside.first, inside.second))
+        click()
+        assertEquals("A.cs", opened().first)
+        overlay.toggleDrawings()
+        overlay.paint(BufferedImage(2000, 1000, BufferedImage.TYPE_INT_RGB).createGraphics())
+        assertTrue(overlay.contains(inside.first, inside.second))
         click()
         assertEquals("Other.cs" to 3, opened())
         FileEditorManager.getInstance(project).closeFile(other)
@@ -671,6 +680,82 @@ class EditorDrawingTest : HeavyPlatformTestCase() {
         overlay.updatePanels()
         assertNull(overlay.switch)
         assertTrue(overlay.hasPanels)
+    }
+
+    private fun clickCorner(title: String) {
+        val corner = checkNotNull(overlay.switch)
+        fun layout(container: Container) {
+            container.doLayout()
+            container.components.filterIsInstance<Container>().forEach(::layout)
+        }
+        corner.parent.setSize(900, 700)
+        corner.setBounds(0, 0, 0, 0)
+        layout(corner)
+        val button = UIUtil.findComponentsOfType(corner, IslandButton::class.java).single { it.name == title }
+        assertTrue(button.isShown() && button.width > 0 && button.height > 0)
+        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+            button.dispatchEvent(MouseEvent(button, id, 0, 0, button.width / 2, button.height / 2, 1, false, MouseEvent.BUTTON1))
+        }
+        flush()
+    }
+
+    fun `test eye toggles all drawings independently of the pencil`() {
+        fun eye() = clickCorner(eyeTitle)
+        fun pencil() = clickCorner("Draw over the code")
+        fun pixels(): IntArray {
+            val image = BufferedImage(500, 100, BufferedImage.TYPE_INT_ARGB)
+            val g = image.createGraphics()
+            try {
+                overlay.paint(g)
+            } finally {
+                g.dispose()
+            }
+            return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+        }
+
+        drawLine()
+        drag(Tool.RECT, 330 to 30, 470 to 80)
+        val saved = drawText()
+        pencil()
+        val shown = pixels()
+        assertTrue(shown.any { it != 0 })
+        eye()
+        assertFalse(overlay.hasPanels)
+        assertTrue(pixels().all { it == 0 })
+        pencil()
+        assertTrue(overlay.hasPanels)
+        assertFalse(overlay.contains(100, 50))
+        assertTrue(pixels().all { it == 0 })
+        eye()
+        assertTrue(overlay.hasPanels)
+        assertTrue(overlay.contains(100, 50))
+        assertTrue(shown.contentEquals(pixels()))
+        eye()
+        assertTrue(overlay.hasPanels)
+        pencil()
+        assertTrue(pixels().all { it == 0 })
+        eye()
+        assertFalse(overlay.hasPanels)
+        assertTrue(shown.contentEquals(pixels()))
+        assertEquals(saved, drawText())
+        UndoManager.getInstance(project).undo(textEditor)
+        assertEquals(FigureType.LINE, overlay.model.figures.single().data.type)
+    }
+
+    fun `test hiding drawings finishes the label and leaves pinned tools in place`() {
+        DrawSettings.getInstance().isPinned = true
+        drag(Tool.TEXT, 200 to 50)
+        typedText().replaceSelection("kept")
+        overlay.toggleDrawings()
+        assertFalse(overlay.isTyping)
+        assertTrue(overlay.hasPanels)
+        assertFalse(overlay.contains(200, 50))
+        overlay.switchPanels()
+        assertFalse(overlay.hasPanels)
+        clickCorner(eyeTitle)
+        assertTrue(overlay.isVisible)
+        assertFalse(overlay.hasPanels)
+        assertEquals("kept", overlay.model.figures.single().data.label!!.text)
     }
 
     private fun Component.isShown(): Boolean = isVisible && (parent?.isShown() ?: true)

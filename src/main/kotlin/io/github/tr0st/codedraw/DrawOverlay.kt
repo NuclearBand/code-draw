@@ -246,6 +246,21 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         DrawingManager.updatePanels()
     }
 
+    /** Hide only this editor's overlay. The tools stay open and the code takes input until drawings are shown again. */
+    fun toggleDrawings() {
+        if (isVisible) {
+            finishTyping()
+            cancelDrag()
+            pressedLink = null
+            linkAreas = emptyList()
+        }
+        isVisible = !isVisible
+        if (tool != null) {
+            if (isVisible) requestFocusInWindow() else editor.contentComponent.requestFocusInWindow()
+        }
+        updatePanels()
+    }
+
     private fun fileEditor() = if (project.isDisposed) null else
         FileEditorManager.getInstance(project).getAllEditors(model.file).firstOrNull { it is TextEditor && it.editor === editor }
 
@@ -886,7 +901,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
         private fun point(e: MouseEvent) = Point2D.Double(e.x.toDouble(), e.y.toDouble()).also { lastMouse = it }
     }
 
-    override fun contains(x: Int, y: Int) = super.contains(x, y) && (tool != null || linkAt(Point2D.Double(x.toDouble(), y.toDouble())) != null)
+    override fun contains(x: Int, y: Int) = isVisible && super.contains(x, y) && (tool != null || linkAt(Point2D.Double(x.toDouble(), y.toDouble())) != null)
 
     override fun getToolTipText(e: MouseEvent): String? = linkAt(Point2D.Double(e.x.toDouble(), e.y.toDouble()))?.let {
         val place = if (it.link.path.isEmpty()) "Line ${it.link.line}" else it.link.toString()
@@ -923,7 +938,7 @@ class DrawOverlay(val project: Project, val editor: EditorEx, val model: Drawing
     // Painting
 
     override fun paintComponent(g: Graphics) {
-        if (model.figures.isEmpty() && preview.isEmpty() && marquee == null) {
+        if (!isVisible || model.figures.isEmpty() && preview.isEmpty() && marquee == null) {
             linkAreas = emptyList()
             return
         }

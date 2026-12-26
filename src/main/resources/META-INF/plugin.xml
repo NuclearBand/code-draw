@@ -28,6 +28,13 @@
       with one figure per line.</p>
   ]]></description>
   <change-notes><![CDATA[
+    <p>0.7.0</p>
+    <ul>
+      <li>The eye beside the pencil hides or shows all drawings in the current editor, even when the tools are folded away.
+        Hidden drawings and links let you click and edit the code underneath</li>
+      <li>Picking a drawing tool shows the drawings again. If you turn off Tools | Drawing Buttons in Editors,
+        the eye moves to the toolbar</li>
+    </ul>
     <p>0.6.0</p>
     <ul>
       <li>A small pencil in the bottom right corner of editors shows and hides the drawing tools, so no shortcut has to be remembered.
@@ -76,8 +83,8 @@
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
-    <action id="CodeDraw.Switch" class="io.github.tr0st.codedraw.ToggleSwitchAction" text="Drawing Button in Editors"
-            description="Show the button in the corner of editors, which opens the drawing tools">
+    <action id="CodeDraw.Switch" class="io.github.tr0st.codedraw.ToggleSwitchAction" text="Drawing Buttons in Editors"
+            description="Show the buttons for drawings and drawing tools in the corner of editors">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="CodeDraw.CopyLink" class="io.github.tr0st.codedraw.CopyLinkAction" text="Copy Link for Drawing"

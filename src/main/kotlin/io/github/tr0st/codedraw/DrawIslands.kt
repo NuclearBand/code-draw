@@ -17,10 +17,17 @@ import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Point
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import javax.swing.SwingConstants
+
+private fun drawingsButton(overlay: DrawOverlay, size: () -> Dimension) = IslandButton(
+    "Show or hide drawings in this editor", icon = { Look.icon(if (overlay.isVisible) "eye" else "eye-off") },
+    buttonSize = size, base = null, isOn = { !overlay.isVisible },
+) { overlay.toggleDrawings() }
 
 /**
  * Panels of the drawing mode, arranged like in Excalidraw: tools at the top, zoom and undo at the bottom, properties at the side.
@@ -55,8 +62,9 @@ class DrawIslands(private val overlay: DrawOverlay) {
     /** Shows the current tool and the properties of what is selected. */
     fun refresh() {
         strip.refresh()
-        showLayer(overlay.tool != null)
-        if (overlay.tool == null) return
+        val drawing = overlay.tool != null && overlay.isVisible
+        showLayer(drawing)
+        if (!drawing) return
         properties.refresh()
         layer.setBounds(0, 0, 0, 0)
         layer.doLayout()
@@ -74,6 +82,7 @@ class DrawIslands(private val overlay: DrawOverlay) {
         private val isPinned get() = DrawSettings.getInstance().isPinned
         private var buttonWidth = 36
         private val buttonSize = { Dimension(buttonWidth, if (isPinned) 28 else 36) }
+        private val eye = drawingsButton(overlay, buttonSize)
         private val buttons = ArrayList<JComponent>()
         private val tools = Island(row(0, *parts()), 4)
         private val hint = JBLabel("", SwingConstants.CENTER).apply {
@@ -103,13 +112,17 @@ class DrawIslands(private val overlay: DrawOverlay) {
                 val icon = Look.icon(ICONS.getValue(tool))
                 IslandButton(
                     command.title, icon = { icon }, key = command.shortcut.take(1).takeIf { tool != Tool.HAND }, shortcut = command.shortcuts, buttonSize = buttonSize, base = null,
-                    isOn = { overlay.tool == tool },
-                ) { overlay.draw(tool) }
+                    isOn = { overlay.isVisible && overlay.tool == tool },
+                ) {
+                    if (!overlay.isVisible) overlay.toggleDrawings()
+                    overlay.draw(tool)
+                }
             }
+            buttons.add(eye)
             buttons.add(keep)
             buttons.addAll(tools)
             // Excalidraw has no braces and bubbles, so they are apart.
-            return arrayOf(keep, Divider(24), *tools.take(10).toTypedArray(), Divider(24), *tools.drop(10).toTypedArray())
+            return arrayOf(eye, keep, Divider(24), *tools.take(10).toTypedArray(), Divider(24), *tools.drop(10).toTypedArray())
         }
 
         override fun getBackground(): Color = editor.backgroundColor
@@ -125,10 +138,11 @@ class DrawIslands(private val overlay: DrawOverlay) {
         /** Narrower buttons for a narrow editor. */
         private fun fitButtons(width: Int) {
             val end = done.preferredSize.width + pin.preferredSize.width + JBUIScale.scale(18)
+            val count = buttons.count { it.isVisible }
             val fitting = if (isPinned) {
-                ((width - end - JBUIScale.scale(18)) / buttons.size / JBUIScale.scale(1f)).toInt().coerceIn(20, 30)
+                ((width - end - JBUIScale.scale(18)) / count / JBUIScale.scale(1f)).toInt().coerceIn(20, 30)
             } else {
-                if (width < JBUIScale.scale(buttons.size * 36 + 40) + end * 2) 27 else 36
+                if (width < JBUIScale.scale(count * 36 + 40) + end * 2) 27 else 36
             }
             if (fitting == buttonWidth) return
             buttonWidth = fitting
@@ -174,7 +188,10 @@ class DrawIslands(private val overlay: DrawOverlay) {
         }
 
         fun refresh() {
-            if (tools.isFlat != isPinned) {
+            // Keep the eye on the strip when the corner buttons are turned off in Tools.
+            val showEye = !DrawSettings.getInstance().isSwitchShown
+            if (tools.isFlat != isPinned || eye.isVisible != showEye) {
+                eye.isVisible = showEye
                 tools.isFlat = isPinned
                 hint.horizontalAlignment = if (isPinned) SwingConstants.LEFT else SwingConstants.CENTER
                 fitButtons(width)
@@ -190,6 +207,7 @@ class DrawIslands(private val overlay: DrawOverlay) {
         private fun hint(): String {
             val single = overlay.selected.singleOrNull()
             return when {
+                !overlay.isVisible -> "Drawings are hidden. Click the eye or pick a tool to show them"
                 overlay.tool == null -> ""
                 overlay.isTyping -> "Esc or Ctrl+Enter to finish the text. A link: path/File.cs:42 or [title](path/File.cs:42)"
                 overlay.tool == Tool.HAND -> "Drag to scroll the code"
@@ -282,20 +300,28 @@ class DrawIslands(private val overlay: DrawOverlay) {
     }
 }
 
-/** A small button in the corner of the editor, which shows and hides the tools. It is always there, so no shortcut has to be remembered. */
+/** The drawings and the tools can be hidden independently, even with the tools folded away. */
 class PanelSwitch(private val overlay: DrawOverlay) : JPanel(BorderLayout()) {
     private val editor = overlay.editor
     private val pane = editor.scrollPane.parent as? JLayeredPane
-    private val button = IslandButton(
+    private val eye = drawingsButton(overlay) { Dimension(30, 30) }
+    private val pencil = IslandButton(
         "Draw over the code", icon = Look.icon("draw").let { { it } },
         shortcut = KeymapUtil.getFirstKeyboardShortcutText(ActionManager.getInstance().getAction("CodeDraw.Toggle")),
         buttonSize = { Dimension(30, 30) }, base = null, isOn = { overlay.hasPanels },
     ) { overlay.switchPanels() }
-    private val island = Island(button, 0, Look.FOOTER)
+    private val island = Island(row(0, eye, pencil), 0, Look.FOOTER)
 
     init {
         isOpaque = false
         add(island)
+        // Hovering either button changes the opacity of the whole island.
+        val hover = object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) = repaint()
+            override fun mouseExited(e: MouseEvent) = repaint()
+        }
+        eye.addMouseListener(hover)
+        pencil.addMouseListener(hover)
     }
 
     fun attach() {
@@ -323,7 +349,7 @@ class PanelSwitch(private val overlay: DrawOverlay) : JPanel(BorderLayout()) {
     /** It hardly distracts from the code. */
     override fun paint(g: Graphics) {
         val g2 = g.create() as Graphics2D
-        if (!overlay.hasPanels && !button.isHovered) g2.composite = AlphaComposite.SrcOver.derive(0.5f)
+        if (!overlay.hasPanels && !eye.isHovered && !pencil.isHovered) g2.composite = AlphaComposite.SrcOver.derive(0.5f)
         super.paint(g2)
         g2.dispose()
     }
